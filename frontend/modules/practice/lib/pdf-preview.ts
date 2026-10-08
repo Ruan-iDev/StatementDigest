@@ -14,7 +14,7 @@ export function openPdfPreview(blob: Blob, title: string): void {
   );
   if (!popup) {
     URL.revokeObjectURL(url);
-    throw new Error("Allow pop-ups for LedgerFlow so print preview can open as its own window.");
+    throw new Error("Allow pop-ups for Flow so print preview can open as its own window.");
   }
   const titleText = title.replace(/</g, "");
   popup.document.open();

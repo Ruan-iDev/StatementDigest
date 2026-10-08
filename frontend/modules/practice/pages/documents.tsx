@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -16,6 +16,8 @@ import { InvoiceBatchBar, InvoiceCheck } from "@/modules/practice/pages/invoice-
 import {
   documentEditorHref,
   documentStatusLabel,
+  invoiceBalanceOf,
+  moneyNumber,
   type DocumentKind,
   type PracticeDocument,
 } from "@/modules/practice/lib/types";
@@ -46,6 +48,8 @@ export function PracticeDocumentsPage({ kind }: Props) {
   const selectedCount = selected.size;
   const allSelected = rows.length > 0 && selectedCount === rows.length;
   const listFrom = kind === "quote" ? "/practice/quotes" : "/practice/invoices";
+  const unpaidInvoices = isInvoiceList ? rows.filter((row) => !invoiceIsSettled(row)) : [];
+  const paidInvoices = isInvoiceList ? rows.filter((row) => invoiceIsSettled(row)) : [];
 
   async function load() {
     setRows(await practiceApi.documents.list(kind));
@@ -113,6 +117,87 @@ export function PracticeDocumentsPage({ kind }: Props) {
     }
   }
 
+  function renderDocumentRow(row: PracticeDocument) {
+    return (
+      <Card
+        key={row.id}
+        className={cn(
+          "cursor-pointer transition-colors hover:border-[hsl(var(--neon-lime)/0.45)]",
+          isInvoiceList && selected.has(row.id) && "border-[hsl(var(--neon-magenta)/0.55)]"
+        )}
+        onClick={() => router.push(documentEditorHref({ kind, id: row.id, from: listFrom }))}
+      >
+        <CardContent className="flex flex-wrap items-start justify-between gap-3 py-4">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {isInvoiceList && (
+                <InvoiceCheck
+                  checked={selected.has(row.id)}
+                  onChange={(on) => toggleSelected(row.id, on)}
+                  label={`Select ${row.number}`}
+                />
+              )}
+              <span className="font-medium tabular-nums">{row.number}</span>
+              <Badge variant={row.status === "paid" ? "danger" : "outline"}>
+                {documentStatusLabel(row.status)}
+              </Badge>
+              {row.source_quote_number && (
+                <span className="text-xs text-muted-foreground">from {row.source_quote_number}</span>
+              )}
+            </div>
+            <div className="text-sm">{row.title}</div>
+            <div className="text-xs text-muted-foreground">
+              {[row.party_name, row.project_name, formatDate(row.issued_on), row.income_ledger_name]
+                .filter(Boolean)
+                .join(" · ")}
+            </div>
+          </div>
+          <div className="flex flex-col items-end gap-2" onClick={(e) => e.stopPropagation()}>
+            <span className="text-sm font-semibold tabular-nums">{formatMoney(row.amount)}</span>
+            {isInvoiceList && row.status !== "void" && moneyNumber(row.amount_paid) > 0.004 && invoiceBalanceOf(row) > 0.004 && (
+              <span className="text-[11px] tabular-nums text-muted-foreground">
+                {formatMoney(row.amount_paid)} paid · {formatMoney(invoiceBalanceOf(row))} due
+              </span>
+            )}
+            <div className="flex flex-wrap justify-end gap-2">
+              {kind === "quote" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={duplicatingId === row.id}
+                  onClick={() => void duplicateQuote(row.id)}
+                >
+                  {duplicatingId === row.id ? "Copying…" : "Duplicate"}
+                </Button>
+              )}
+              {kind === "quote" && flags.invoices_enabled && row.status !== "invoiced" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    router.push(
+                      documentEditorHref({
+                        kind: "invoice",
+                        partyId: row.party_id,
+                        projectId: row.project_id,
+                        sourceQuoteId: row.id,
+                        from: "/practice/invoices",
+                      })
+                    )
+                  }
+                >
+                  Create invoice
+                </Button>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   if (ready && !enabled) {
     return <FeatureOffPage title={title} />;
   }
@@ -155,85 +240,26 @@ export function PracticeDocumentsPage({ kind }: Props) {
         />
       )}
 
-      <div className="space-y-2">
-        {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No {title.toLowerCase()} yet.</p>
-        ) : (
-          rows.map((row) => (
-            <Card
-              key={row.id}
-              className={cn(
-                "cursor-pointer transition-colors hover:border-[hsl(var(--neon-lime)/0.45)]",
-                isInvoiceList && selected.has(row.id) && "border-[hsl(var(--neon-magenta)/0.55)]"
-              )}
-              onClick={() => router.push(documentEditorHref({ kind, id: row.id, from: listFrom }))}
-            >
-              <CardContent className="flex flex-wrap items-start justify-between gap-3 py-4">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {isInvoiceList && (
-                      <InvoiceCheck
-                        checked={selected.has(row.id)}
-                        onChange={(on) => toggleSelected(row.id, on)}
-                        label={`Select ${row.number}`}
-                      />
-                    )}
-                    <span className="font-medium tabular-nums">{row.number}</span>
-                    <Badge variant={row.status === "paid" ? "danger" : "outline"}>
-                      {documentStatusLabel(row.status)}
-                    </Badge>
-                    {row.source_quote_number && (
-                      <span className="text-xs text-muted-foreground">from {row.source_quote_number}</span>
-                    )}
-                  </div>
-                  <div className="text-sm">{row.title}</div>
-                  <div className="text-xs text-muted-foreground">
-                    {[row.party_name, row.project_name, formatDate(row.issued_on), row.income_ledger_name]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </div>
-                </div>
-                <div className="flex flex-col items-end gap-2" onClick={(e) => e.stopPropagation()}>
-                  <span className="text-sm font-semibold tabular-nums">{formatMoney(row.amount)}</span>
-                  <div className="flex flex-wrap justify-end gap-2">
-                    {kind === "quote" && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={duplicatingId === row.id}
-                        onClick={() => void duplicateQuote(row.id)}
-                      >
-                        {duplicatingId === row.id ? "Copying…" : "Duplicate"}
-                      </Button>
-                    )}
-                    {kind === "quote" && flags.invoices_enabled && row.status !== "invoiced" && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          router.push(
-                            documentEditorHref({
-                              kind: "invoice",
-                              partyId: row.party_id,
-                              projectId: row.project_id,
-                              sourceQuoteId: row.id,
-                              from: "/practice/invoices",
-                            })
-                          )
-                        }
-                      >
-                        Create invoice
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))
-        )}
-      </div>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No {title.toLowerCase()} yet.</p>
+      ) : isInvoiceList ? (
+        <div className="space-y-8">
+          <InvoiceStatusGroup
+            title="Unpaid"
+            rows={unpaidInvoices}
+            empty="No unpaid invoices."
+            renderRow={(row) => renderDocumentRow(row)}
+          />
+          <InvoiceStatusGroup
+            title="Paid"
+            rows={paidInvoices}
+            empty="No paid invoices."
+            renderRow={(row) => renderDocumentRow(row)}
+          />
+        </div>
+      ) : (
+        <div className="space-y-2">{rows.map((row) => renderDocumentRow(row))}</div>
+      )}
       <PdfPreviewModal
         open={Boolean(preview)}
         title={preview?.title || "Preview"}
@@ -243,5 +269,41 @@ export function PracticeDocumentsPage({ kind }: Props) {
         onClose={() => setPreview(null)}
       />
     </div>
+  );
+}
+
+function invoiceMoney(rows: PracticeDocument[]): number {
+  return rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+}
+
+function invoiceIsSettled(row: PracticeDocument): boolean {
+  return row.status === "paid" && invoiceBalanceOf(row) <= 0.004;
+}
+
+function InvoiceStatusGroup({
+  title,
+  rows,
+  empty,
+  renderRow,
+}: {
+  title: string;
+  rows: PracticeDocument[];
+  empty: string;
+  renderRow: (row: PracticeDocument) => ReactNode;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold uppercase tracking-[0.16em]">{title}</h2>
+        <p className="text-sm tabular-nums text-muted-foreground">
+          {rows.length} · {formatMoney(invoiceMoney(rows))}
+        </p>
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{empty}</p>
+      ) : (
+        <div className="space-y-2">{rows.map((row) => renderRow(row))}</div>
+      )}
+    </section>
   );
 }

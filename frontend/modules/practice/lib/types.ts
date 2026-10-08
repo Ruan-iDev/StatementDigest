@@ -148,6 +148,12 @@ export type WorkflowYearOption = {
   has_data: boolean;
 };
 
+export type WorkflowCalendarYear = {
+  year: number;
+  label: string;
+  is_current: boolean;
+};
+
 export type WorkflowOverviewPoint = {
   month_index: number;
   month: string;
@@ -184,6 +190,15 @@ export type WorkflowReportLine = {
   amount: string;
 };
 
+export type WorkflowLedgerLine = {
+  ledger_id: number | null;
+  name: string;
+  type: "income" | "expense" | string;
+  amount: string;
+  count: number;
+  is_archived?: boolean;
+};
+
 export type WorkflowPLLine = {
   ledger_id: number | null;
   ledger_name: string;
@@ -199,6 +214,58 @@ export type WorkflowPL = {
   net: string;
 };
 
+export type WorkflowMonthCol = {
+  month_index: number;
+  month: string;
+  month_name: string;
+  label: string;
+};
+
+export type WorkflowMonthLedgerRow = {
+  ledger_id: number | null;
+  ledger_name: string;
+  ledger_type: string;
+  amounts: string[];
+  total: string;
+};
+
+export type WorkflowMonthPL = {
+  months: WorkflowMonthCol[];
+  income_rows: WorkflowMonthLedgerRow[];
+  expense_rows: WorkflowMonthLedgerRow[];
+  month_income_totals: string[];
+  month_expense_totals: string[];
+  month_net_totals: string[];
+  total_income: string;
+  total_expenses: string;
+  net_result: string;
+};
+
+export type WorkflowProjectCol = {
+  project_id: number | null;
+  name: string;
+};
+
+export type WorkflowProjectLedgerRow = {
+  ledger_id: number | null;
+  ledger_name: string;
+  ledger_type: string;
+  amounts: string[];
+  total: string;
+};
+
+export type WorkflowProjectPL = {
+  projects: WorkflowProjectCol[];
+  income_rows: WorkflowProjectLedgerRow[];
+  expense_rows: WorkflowProjectLedgerRow[];
+  income_totals: string[];
+  expense_totals: string[];
+  net_totals: string[];
+  total_income: string;
+  total_expenses: string;
+  total_net: string;
+};
+
 export type WorkflowReport = {
   currency: string;
   fy_start_month: number;
@@ -207,13 +274,19 @@ export type WorkflowReport = {
   date_from: string;
   date_to: string;
   available_years: WorkflowYearOption[];
+  calendar_year?: number;
+  calendar_label?: string;
+  available_calendar_years?: WorkflowCalendarYear[];
   quotes: WorkflowReportLine[];
   invoices: WorkflowReportLine[];
   payments: WorkflowReportLine[];
   expenses: WorkflowReportLine[];
   wages?: WorkflowReportLine[];
+  ledgers?: WorkflowLedgerLine[];
   totals: { quotes: string; invoices: string; expenses: string; net: string; payments?: string; wages?: string };
   pl?: WorkflowPL;
+  month_pl?: WorkflowMonthPL;
+  project_pl?: WorkflowProjectPL;
 };
 
 export type AddressCard = {
@@ -308,6 +381,8 @@ export type PracticeDocument = {
   number: string;
   title: string;
   amount: string;
+  amount_paid?: string | number;
+  balance?: string | number;
   issued_on: string | null;
   due_on: string | null;
   party_id: number | null;
@@ -335,6 +410,25 @@ export type PracticeDocument = {
   created_at: string;
   updated_at: string;
 };
+
+export function moneyNumber(value: string | number | null | undefined): number {
+  if (value == null || value === "") return 0;
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** Still open on an invoice. The server balance already ignores a Paid stamp that has no receipt. */
+export function invoiceBalanceOf(row: {
+  status?: string | null;
+  amount?: string | number | null;
+  amount_paid?: string | number | null;
+  balance?: string | number | null;
+}): number {
+  if (row.status === "void") return 0;
+  if (row.balance != null && String(row.balance) !== "") return Math.max(0, moneyNumber(row.balance));
+  if (row.status === "paid") return 0;
+  return Math.max(0, Math.round((moneyNumber(row.amount) - moneyNumber(row.amount_paid)) * 100) / 100);
+}
 
 export type DocumentPreviewPage = {
   index: number;
@@ -390,6 +484,9 @@ export type PracticeTravel = {
   amount: string | number;
   occurred_on: string | null;
   notes: string | null;
+  is_refund?: boolean;
+  refund_paid?: boolean;
+  refund_paid_on?: string | null;
   created_at: string;
 };
 
@@ -404,9 +501,16 @@ export type PracticeExpense = {
   description: string;
   vendor_name: string | null;
   amount: string;
+  quantity?: string | number;
+  unit_amount?: string | number;
   incurred_on: string | null;
   notes: string | null;
   is_archived: boolean;
+  is_refund?: boolean;
+  staff_id?: number | null;
+  staff_name?: string | null;
+  refund_paid?: boolean;
+  refund_paid_on?: string | null;
   created_at: string;
 };
 
@@ -523,6 +627,15 @@ export function formatWageDays(days: string | number | null | undefined): string
   return String(n);
 }
 
+/** "× 4" when an expense covers more than one of the same charge. Null for a single item. */
+export function expenseQuantityLabel(quantity: string | number | null | undefined): string | null {
+  if (quantity == null || quantity === "") return null;
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty) || qty === 1) return null;
+  const shown = Number.isInteger(qty) ? String(qty) : qty.toFixed(2);
+  return `× ${shown}`;
+}
+
 export type PracticeStaff = {
   id: number;
   name: string;
@@ -596,7 +709,26 @@ export type PracticeWage = {
   additions?: WageDeduction[];
   occurred_on: string | null;
   notes: string | null;
+  is_refund?: boolean;
+  refund_staff_id?: number | null;
+  refund_staff_name?: string | null;
+  refund_paid?: boolean;
+  refund_paid_on?: string | null;
   created_at: string;
+};
+
+export type StaffRefund = {
+  source: "expense" | "wage" | "travel" | string;
+  id: number;
+  project_id: number;
+  project_name?: string | null;
+  staff_id?: number | null;
+  staff_name?: string | null;
+  label: string;
+  amount: string | number;
+  occurred_on: string | null;
+  refund_paid: boolean;
+  refund_paid_on: string | null;
 };
 
 export type StaffWageHistory = {
@@ -615,6 +747,7 @@ export type StaffStatement = {
   staff: PracticeStaff;
   wages: PracticeWage[];
   wage_history?: StaffWageHistory[];
+  refunds?: StaffRefund[];
   totals: { spent: string; count: number };
 };
 

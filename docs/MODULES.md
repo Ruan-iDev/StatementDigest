@@ -1,4 +1,4 @@
-# Modules — how LedgerFlow grows without rewriting the core
+# Modules — how Flow grows without rewriting the core
 
 **Last updated:** 2026-10-02 · main · Cabinet Flow production desk open; jobcard still coming soon
 

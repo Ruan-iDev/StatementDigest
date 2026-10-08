@@ -297,10 +297,16 @@ def practice_overview(
 @router.get("/reports", response_model=WorkflowReportOut)
 def practice_reports(
     fy_start_year: int | None = Query(default=None),
+    calendar_year: int | None = Query(default=None),
     db: Session = Depends(get_db),
     profile: UserProfile = Depends(get_active_profile),
 ):
-    return build_workflow_report(db, profile, fy_start_year=fy_start_year)
+    return build_workflow_report(
+        db,
+        profile,
+        fy_start_year=fy_start_year,
+        calendar_year=calendar_year,
+    )
 
 
 @router.get("/flags", response_model=FeatureFlagsOut)

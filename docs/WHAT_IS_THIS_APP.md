@@ -1,6 +1,6 @@
 # What this app is all about
 
-**Product name:** LedgerFlow  
+**Product name:** Flow  
 **Last updated:** 2026-09-02 · app **v2.1.0**
 
 ---

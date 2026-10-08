@@ -1,5 +1,5 @@
 /**
- * API client for local LedgerFlow backend (default http://127.0.0.1:8470).
+ * API client for local Flow backend (default http://127.0.0.1:8470).
  */
 
 const API_BASE =
@@ -711,7 +711,7 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ target }),
       }),
-    backup: () => downloadAuthenticated("/local-data/backup", "LedgerFlow-backup.zip"),
+    backup: () => downloadAuthenticated("/local-data/backup", "Flow-backup.zip"),
     restore: async (file: File) => {
       const fd = new FormData();
       fd.append("file", file);

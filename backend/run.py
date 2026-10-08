@@ -1,4 +1,4 @@
-"""Start the LedgerFlow API server.
+"""Start the Flow API server.
 
 Use a single process (reload=False) on Windows — dual reload parents fighting
 for the API port caused Capitec imports to complete with 0 transactions.

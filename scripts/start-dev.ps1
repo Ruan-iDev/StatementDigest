@@ -1,4 +1,4 @@
-# Start LedgerFlow (backend + frontend) for local development.
+# Start Flow (backend + frontend) for local development.
 # Usage (from project root):
 #   .\scripts\start-dev.ps1
 #   npm run dev
@@ -47,7 +47,7 @@ function Wait-Url([string]$Url, [string]$Label, [int]$Attempts = 40, [int]$Delay
 }
 
 Write-Host ""
-Write-Host "LedgerFlow - starting local stack" -ForegroundColor Cyan
+Write-Host "Flow - starting local stack" -ForegroundColor Cyan
 Write-Host "  Root: $Root"
 Write-Host ""
 
@@ -131,9 +131,9 @@ Write-Host ""
 if ($apiOk -and $uiOk) {
     Write-Host "Both services are up." -ForegroundColor Green
 } elseif ($apiOk) {
-    Write-Host "API is up, but the UI did not respond yet. Check the 'LedgerFlow UI' window." -ForegroundColor Yellow
+    Write-Host "API is up, but the UI did not respond yet. Check the 'Flow UI' window." -ForegroundColor Yellow
 } elseif ($uiOk) {
-    Write-Host "UI is up, but the API did not respond. Check the 'LedgerFlow API' window." -ForegroundColor Yellow
+    Write-Host "UI is up, but the API did not respond. Check the 'Flow API' window." -ForegroundColor Yellow
 } else {
     Write-Host "Services did not become ready in time. Check the two new PowerShell windows for errors." -ForegroundColor Red
 }
@@ -143,7 +143,7 @@ Write-Host "  UI:       $UiUrl"
 Write-Host "  API:      $ApiUrl"
 Write-Host "  API docs: $ApiUrl/docs"
 Write-Host ""
-Write-Host "Close the 'LedgerFlow API' / 'LedgerFlow UI' windows (or Ctrl+C in each) to stop."
+Write-Host "Close the 'Flow API' / 'Flow UI' windows (or Ctrl+C in each) to stop."
 Write-Host ""
 
 if (-not $NoBrowser -and $uiOk) {

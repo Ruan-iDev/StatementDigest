@@ -1,4 +1,4 @@
-# LedgerFlow
+# Flow
 
 **Local-first personal finance** — upload bank statements (PDF/CSV), categorise into ledgers, auto-strip with rules, and generate Profit & Loss reports with budgets and PDF export.
 
@@ -22,7 +22,7 @@ When a chat or session drops, **continue from these files** — they are the sou
 
 ### Current release
 
-**v2.1.3** portable Windows EXE (`desktop/dist/LedgerFlow-2.1.3-Portable.exe`) — see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
+**v2.1.4** portable Windows EXE (`desktop/dist/Flow-2.1.4-Portable.exe`) — see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
 
 ### Next phase (after v1.4.0)
 
@@ -110,7 +110,7 @@ npm run dev:install      # force reinstall deps, then start both (no browser)
 .\scripts\start-dev.ps1 -Install
 ```
 
-Close the **LedgerFlow API** / **LedgerFlow UI** windows (or Ctrl+C in each) to stop.
+Close the **Flow API** / **Flow UI** windows (or Ctrl+C in each) to stop.
 
 ### Manual start (two terminals)
 

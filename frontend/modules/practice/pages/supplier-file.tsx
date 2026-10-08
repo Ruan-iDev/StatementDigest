@@ -14,6 +14,7 @@ import { PartyFormModal } from "@/modules/practice/pages/party-form";
 import { openPdfPreview } from "@/modules/practice/lib/pdf-preview";
 import {
   documentEditorHref,
+  expenseQuantityLabel,
   RFQ_EXPANSION,
   type PartyWrite,
   type PracticeDocument,
@@ -219,7 +220,12 @@ export function PracticeSupplierFilePage() {
                 <span className="min-w-0">
                   <span className="font-medium">{ex.description}</span>
                   <span className="block text-[11px] text-muted-foreground">
-                    {[ex.project_name || "Project", ex.ledger_name, ex.incurred_on ? formatDate(ex.incurred_on) : null]
+                    {[
+                      expenseQuantityLabel(ex.quantity),
+                      ex.project_name || "Project",
+                      ex.ledger_name,
+                      ex.incurred_on ? formatDate(ex.incurred_on) : null,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>

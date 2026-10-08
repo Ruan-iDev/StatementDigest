@@ -71,7 +71,7 @@ export function Sidebar() {
             <Sparkles className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-semibold leading-none tracking-tight">LedgerFlow</div>
+            <div className="text-sm font-semibold leading-none tracking-tight">Flow</div>
             <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
               {isGuest ? "Guest · full access" : active ? active.name : "local · private"}
             </div>

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="LedgerFlow">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="Flow">
   <!-- High-res mark for black splash: transparent background, light ink only -->
   <defs>
     <linearGradient id="lf" x1="64" y1="48" x2="448" y2="464" gradientUnits="userSpaceOnUse">

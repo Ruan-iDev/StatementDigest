@@ -193,7 +193,7 @@ export function BankProfileWizard({
       : phase === "form"
         ? isUpdate
           ? "Refresh this profile with our latest calibration for the selected bank. No sample upload needed."
-          : "Pick your bank from the list, name the profile, and you are done. Calibration is handled by LedgerFlow."
+          : "Pick your bank from the list, name the profile, and you are done. Calibration is handled by Flow."
         : undefined;
 
   return (
@@ -278,7 +278,7 @@ export function BankProfileWizard({
           </div>
 
           <div className="rounded-xl border border-[hsl(var(--neon-cyan)/0.35)] bg-[hsl(var(--neon-cyan)/0.08)] px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-            <strong className="text-foreground">No calibration step.</strong> LedgerFlow applies a
+            <strong className="text-foreground">No calibration step.</strong> Flow applies a
             locked reader for this bank. If a layout changes later, we update it in an app release —
             you only pick the bank again or refresh this profile.
           </div>

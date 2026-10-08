@@ -170,6 +170,70 @@ def migrate(engine) -> None:
             )
         )
 
+        def _add_refund_columns(table: str, *, with_staff: bool) -> None:
+            if not _table_exists(conn, table):
+                return
+            cols = _columns(conn, table)
+            if "is_refund" not in cols:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE {table} ADD COLUMN is_refund BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+            if with_staff and "staff_id" not in cols:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN staff_id INTEGER"))
+            if "refund_paid" not in cols:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE {table} ADD COLUMN refund_paid BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+            if "refund_paid_on" not in cols:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN refund_paid_on DATE"))
+
+        _add_refund_columns("practice_expenses", with_staff=True)
+        _add_refund_columns("practice_wages", with_staff=False)
+        _add_refund_columns("practice_travels", with_staff=False)
+        if _table_exists(conn, "practice_wages"):
+            wage_cols = _columns(conn, "practice_wages")
+            if "refund_staff_id" not in wage_cols:
+                conn.execute(text("ALTER TABLE practice_wages ADD COLUMN refund_staff_id INTEGER"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_wages_refund_staff_id "
+                    "ON practice_wages (refund_staff_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "UPDATE practice_wages SET refund_staff_id = staff_id "
+                    "WHERE is_refund = 1 AND refund_staff_id IS NULL"
+                )
+            )
+        if _table_exists(conn, "practice_expenses"):
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_expenses_staff_id "
+                    "ON practice_expenses (staff_id)"
+                )
+            )
+            expense_cols = _columns(conn, "practice_expenses")
+            if "quantity" not in expense_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_expenses ADD COLUMN quantity NUMERIC(18, 2) "
+                        "NOT NULL DEFAULT 1"
+                    )
+                )
+            if "unit_amount" not in expense_cols:
+                conn.execute(text("ALTER TABLE practice_expenses ADD COLUMN unit_amount NUMERIC(18, 2)"))
+            conn.execute(
+                text(
+                    "UPDATE practice_expenses SET unit_amount = amount "
+                    "WHERE unit_amount IS NULL"
+                )
+            )
+
         if _table_exists(conn, "practice_parties"):
             pcols = _columns(conn, "practice_parties")
             if "party_type" not in pcols:

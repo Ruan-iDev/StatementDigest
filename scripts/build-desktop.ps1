@@ -1,4 +1,4 @@
-# Build LedgerFlow Windows portable .exe for first testers.
+# Build Flow Windows portable .exe for first testers.
 #
 # Usage (from repo root, PowerShell):
 #   .\scripts\build-desktop.ps1
@@ -6,7 +6,7 @@
 # Steps:
 #   1) Package FastAPI with PyInstaller → desktop/resources/api
 #   2) Static-export Next.js UI → desktop/resources/ui
-#   3) electron-builder portable → desktop/dist/LedgerFlow-*-Portable.exe
+#   3) electron-builder portable → desktop/dist/Flow-*-Portable.exe
 #
 # Prerequisites: Python 3.11+ with backend venv deps, Node 18+, npm.
 
@@ -36,7 +36,7 @@ function Write-Step([string]$Msg) {
 }
 
 Set-Location $Root
-Write-Host "LedgerFlow desktop build" -ForegroundColor Green
+Write-Host "Flow desktop build" -ForegroundColor Green
 Write-Host "  Root: $Root"
 
 # --- Version + update channel ---

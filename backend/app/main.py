@@ -1,4 +1,4 @@
-"""LedgerFlow FastAPI application – 100% local, no cloud services."""
+"""Flow FastAPI application – 100% local, no cloud services."""
 
 from datetime import datetime
 
@@ -31,9 +31,9 @@ ensure_data_dirs()
 app_settings = get_settings()
 
 app = FastAPI(
-    title="LedgerFlow API",
+    title="Flow API",
     description="Local-first personal finance: statements → ledgers → P&L",
-    version="2.1.3",
+    version="2.1.4",
 )
 
 
@@ -187,11 +187,11 @@ def health():
     # Keep in sync with repo root VERSION (desktop builds may set LEDGERFLOW_APP_VERSION).
     import os
 
-    version = (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.3").strip() or "2.1.3"
+    version = (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.4").strip() or "2.1.4"
 
     return {
         "status": "ok",
-        "app": "LedgerFlow",
+        "app": "Flow",
         "local": True,
         "version": version,
     }

@@ -37,7 +37,7 @@ const CARDS: GuideCard[] = [
   {
     n: 1,
     title: "Welcome",
-    body: "LedgerFlow keeps your money story local and private — on this computer only.",
+    body: "Flow keeps your money story local and private — on this computer only.",
     icon: <Sparkles className="h-5 w-5" />,
     accent: "violet",
   },
@@ -180,7 +180,7 @@ export function FirstTimeAppGuide({ onFinished }: Props) {
             id="app-guide-title"
             className="text-2xl font-semibold tracking-tight text-white sm:text-3xl"
           >
-            How to use LedgerFlow
+            How to use Flow
           </h1>
           <p className="mx-auto mt-2 max-w-md text-sm text-white/50">
             Ten quiet cards. No rush.
@@ -256,7 +256,7 @@ export function FirstTimeAppGuide({ onFinished }: Props) {
                   </span>
                 </div>
                 <p className="text-sm leading-relaxed text-foreground/90">
-                  LedgerFlow stores everything <strong>locally</strong> on your computer — not in
+                  Flow stores everything <strong>locally</strong> on your computer — not in
                   our cloud. Find the folder anytime under{" "}
                   <strong>Settings → My Profile → Your data on this PC</strong> (open the database
                   folder from there).
@@ -280,7 +280,7 @@ export function FirstTimeAppGuide({ onFinished }: Props) {
                   <li className="flex gap-2">
                     <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[hsl(var(--neon-amber))]" />
                     <span>
-                      LedgerFlow is <strong className="text-foreground/90">not responsible</strong>{" "}
+                      Flow is <strong className="text-foreground/90">not responsible</strong>{" "}
                       for data loss, device failure, or information leaked in any way.
                     </span>
                   </li>

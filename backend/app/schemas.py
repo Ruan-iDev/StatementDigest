@@ -97,7 +97,7 @@ class UserProfileSwitch(BaseModel):
 class WorkspaceLoginReset(BaseModel):
     """Set a new workspace username/password. Does not need the old password.
 
-    Recovery is local: you must already be signed into LedgerFlow (app login).
+    Recovery is local: you must already be signed into Flow (app login).
     There is no email reset.
     """
 
@@ -124,7 +124,7 @@ class SettingsUpdate(BaseModel):
 
 
 class LocalDataOut(BaseModel):
-    """Where LedgerFlow stores data on this PC — never uploaded to a cloud."""
+    """Where Flow stores data on this PC — never uploaded to a cloud."""
 
     data_dir: str
     database_path: str
@@ -138,7 +138,7 @@ class LocalDataOut(BaseModel):
     default_data_dir: str = ""
     privacy_note: str = (
         "All of your financial data is stored only on this computer. "
-        "LedgerFlow does not upload statements, transactions, or profiles to any cloud service."
+        "Flow does not upload statements, transactions, or profiles to any cloud service."
     )
 
 

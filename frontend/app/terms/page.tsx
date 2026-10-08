@@ -3,8 +3,8 @@ import Link from "next/link";
 import { Scale } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "Terms of Use — LedgerFlow",
-  description: "Terms of use and disclaimer for LedgerFlow",
+  title: "Terms of Use — Flow",
+  description: "Terms of use and disclaimer for Flow",
 };
 
 export default function TermsPage() {
@@ -20,7 +20,7 @@ export default function TermsPage() {
           </div>
           <div>
             <h1 className="page-title">Terms of Use</h1>
-            <p className="page-subtitle">LedgerFlow · last updated 31 July 2026</p>
+            <p className="page-subtitle">Flow · last updated 31 July 2026</p>
           </div>
         </div>
       </header>
@@ -31,7 +31,7 @@ export default function TermsPage() {
           Under no circumstances whatsoever shall this application, nor its creators, authors,
           contributors, or distributors, be held responsible or liable for any incorrect, incomplete,
           misleading, or otherwise unsuitable data produced, displayed, exported, or shared by or
-          through this app. LedgerFlow is merely a tool to assist with the soul-draining tasks of
+          through this app. Flow is merely a tool to assist with the soul-draining tasks of
           everyday life and to aid users in organising their own information.{" "}
           <strong className="text-foreground">
             It is the sole responsibility of each user to double-check all information as it is
@@ -45,7 +45,7 @@ export default function TermsPage() {
         <section className="space-y-2 rounded-2xl border border-border/70 bg-card/80 p-5">
           <h2 className="text-base font-semibold tracking-tight">1. Acceptance of these terms</h2>
           <p className="text-muted-foreground">
-            By installing, opening, or using LedgerFlow (“the App”), you agree to be bound by these
+            By installing, opening, or using Flow (“the App”), you agree to be bound by these
             Terms of Use. If you do not agree, do not use the App. Continued use constitutes
             acceptance of the current version of these terms.
           </p>
@@ -54,7 +54,7 @@ export default function TermsPage() {
         <section className="space-y-2 rounded-2xl border border-border/70 bg-card/80 p-5">
           <h2 className="text-base font-semibold tracking-tight">2. Nature of the service</h2>
           <p className="text-muted-foreground">
-            LedgerFlow is a local-first personal finance helper. It is designed to help you import
+            Flow is a local-first personal finance helper. It is designed to help you import
             bank statements, categorise transactions, apply simple rules, and produce reports for
             your own use. The App is provided as a convenience tool only. It is{" "}
             <strong className="text-foreground">not</strong> professional accounting, tax, legal,
@@ -132,7 +132,7 @@ export default function TermsPage() {
             6A. Device security — do not leave the App open
           </h2>
           <p className="text-muted-foreground">
-            This App is a house of sensitive financial information. You must not leave LedgerFlow
+            This App is a house of sensitive financial information. You must not leave Flow
             open and unlocked for other people to use. We strongly recommend that you{" "}
             <strong className="text-foreground">log out</strong> before leaving your device
             unattended, and that you use a strong password stored only where you control it. Anyone

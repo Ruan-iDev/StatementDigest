@@ -27,7 +27,7 @@ def test_rfq_pdf_has_qty_not_prices():
         number="RFQ-001",
         title="Kitchen",
         issued_on=date(2026, 1, 15),
-        issuer_snapshot={"name": "LedgerFlow Test"},
+        issuer_snapshot={"name": "Flow Test"},
         client_snapshot={"name": "Supplier Co"},
         lines=[line],
         vat_enabled=False,

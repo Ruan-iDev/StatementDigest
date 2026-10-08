@@ -1,5 +1,5 @@
 /**
- * LedgerFlow desktop shell.
+ * Flow desktop shell.
  *
  * Starts the bundled FastAPI sidecar, serves the static Next export on
  * 127.0.0.1:3470, opens a BrowserWindow, and tears everything down on quit.
@@ -425,9 +425,9 @@ function startApi() {
     }
     if (!shuttingDown && mainWindow) {
       dialog.showErrorBox(
-        "LedgerFlow API stopped",
+        "Flow API stopped",
         `The local API exited (code ${code ?? "?"} signal ${signal ?? "none"}).\n\n` +
-          "Close the app fully (check Task Manager for leftover LedgerFlow processes) and try again.\n\n" +
+          "Close the app fully (check Task Manager for leftover Flow processes) and try again.\n\n" +
           `Logs: ${logsDir()}`
       );
       openLogsFolder();
@@ -645,7 +645,7 @@ function createWindow() {
     height: placement.bounds.height,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    title: "LedgerFlow",
+    title: "Flow",
     show: false,
     frame: false,
     autoHideMenuBar: true,
@@ -709,7 +709,7 @@ function createWindow() {
     dialog.showMessageBox(mainWindow, {
       type: "info",
       title: "Log out to close",
-      message: "Please log out before closing LedgerFlow.",
+      message: "Please log out before closing Flow.",
       detail:
         "Your session stays locked so local data is not left open by accident. " +
         "Use Log out in the sidebar, then close the app.",
@@ -774,10 +774,10 @@ async function boot() {
     const ok = await waitForApi(90, 500);
     if (!ok || (apiProcess && apiProcess.exitCode != null)) {
       failStart(
-        "LedgerFlow failed to start",
+        "Flow failed to start",
         "The local API did not become healthy on http://127.0.0.1:8470.\n\n" +
-          "1) Close every LedgerFlow window\n" +
-          "2) In Task Manager, end leftover LedgerFlow / ledgerflow-api / node processes\n" +
+          "1) Close every Flow window\n" +
+          "2) In Task Manager, end leftover Flow / ledgerflow-api / node processes\n" +
           "3) Open the app again\n\n" +
           "A common cause is the local dev server already using ports 3470 / 8470."
       );
@@ -789,7 +789,7 @@ async function boot() {
     await new Promise((r) => setTimeout(r, 500));
     if (!(await fetchHealth()) || (apiProcess && apiProcess.exitCode != null)) {
       failStart(
-        "LedgerFlow failed to start",
+        "Flow failed to start",
         "The local API started then stopped. Check that Documents\\LedgerFlow\\Data is writable."
       );
       await quitApp();
@@ -805,7 +805,7 @@ async function boot() {
     await showMainUi();
     log("info", `main UI loaded ${UI_URL}`);
   } catch (err) {
-    failStart("LedgerFlow failed to start", String(err?.message || err));
+    failStart("Flow failed to start", String(err?.message || err));
     await quitApp();
   }
 }
@@ -960,7 +960,7 @@ function registerIpc() {
     }
 
     const downloadsDir = app.getPath("downloads");
-    const safeName = String(suggestedName || "LedgerFlow-update.exe").replace(
+    const safeName = String(suggestedName || "Flow-update.exe").replace(
       /[<>:"/\\|?*\x00-\x1f]/g,
       "_"
     );
@@ -978,7 +978,7 @@ function registerIpc() {
       return {
         ok: true,
         path: dest,
-        message: `Saved to ${dest}. Close LedgerFlow and run the new file.`,
+        message: `Saved to ${dest}. Close Flow and run the new file.`,
       };
     } catch (err) {
       return {
@@ -1008,7 +1008,7 @@ function downloadFile(fileUrl, destPath, redirectCount = 0) {
     const req = lib.get(
       fileUrl,
       {
-        headers: { "User-Agent": `LedgerFlow/${app.getVersion()}` },
+        headers: { "User-Agent": `Flow/${app.getVersion()}` },
         timeout: 120000,
       },
       (res) => {
@@ -1111,7 +1111,7 @@ process.on("exit", () => {
 // Single instance — one data folder, one API port
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  log("warn", "another LedgerFlow instance is already running — this process will exit");
+  log("warn", "another Flow instance is already running — this process will exit");
   app.quit();
 } else {
   app.on("second-instance", () => {

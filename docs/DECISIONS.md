@@ -61,7 +61,7 @@ Format: date · decision · why · status.
 | 2026-09-02 | Product **category** is free text, no defaults; same name groups; typeahead from existing names | Catalogue without a fixed taxonomy | Agreed |
 | 2026-09-02 | Quote print preview: in-app PNG + Save PDF + Print (no pop-up); Print uses original PDF when possible; preview closes after print | Electron PDF pop-ups were blank | Agreed |
 | 2026-09-02 | Ledger Account Management list grouped Income → Expense → Transfer | Scan by type | Agreed |
-| 2026-09-30 | **Cabinet Flow** is a fresh cabinetry module inside LedgerFlow. Reference product is local **iDev-ERP** (`mycuttinglist-app` 4.4.29). Do not paste that Vite/Supabase app or its git history into this repo | Same login, one SQLite file, one EXE. The ERP keeps running until a slice here replaces a screen | Agreed (direction) · brief in CABINET_FLOW.md |
+| 2026-09-30 | **Cabinet Flow** is a fresh cabinetry module inside Flow. Reference product is local **iDev-ERP** (`mycuttinglist-app` 4.4.29). Do not paste that Vite/Supabase app or its git history into this repo | Same login, one SQLite file, one EXE. The ERP keeps running until a slice here replaces a screen | Agreed (direction) · brief in CABINET_FLOW.md |
 | 2026-09-30 | Cabinet Flow build waits until the owner **names a slice**. Coming-soon hub stays. No `cabinet_*` tables before that | Brief is written; code was explicitly deferred | Superseded 2026-10-02 |
 | 2026-10-02 | CF is the production desk. It shares WF clients, projects, and the products catalogue. Dashboard syncs clients and projects only. New jobcard stays coming soon. No `cabinet_*` tables until the jobcard brief | WF keeps quotes, invoices, and the financial project file | Agreed |
 

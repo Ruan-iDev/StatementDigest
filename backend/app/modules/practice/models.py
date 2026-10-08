@@ -295,10 +295,20 @@ class PracticeExpense(Base):
     )
     description: Mapped[str] = mapped_column(String(240), nullable=False)
     vendor_name: Mapped[Optional[str]] = mapped_column(String(240), nullable=True)
+    # amount is the line total posted to the ledger: quantity × unit_amount.
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("1.00"))
+    unit_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2), nullable=True)
     incurred_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Refund owed back to a staff member. staff_id is only set while is_refund is on.
+    is_refund: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    staff_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("practice_staff.id"), nullable=True, index=True
+    )
+    refund_paid: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    refund_paid_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     project: Mapped[Optional["PracticeProject"]] = relationship()
@@ -329,6 +339,9 @@ class PracticeTravel(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("0.00"))
     occurred_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_refund: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    refund_paid: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    refund_paid_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     project: Mapped[Optional["PracticeProject"]] = relationship()
@@ -449,6 +462,13 @@ class PracticeWage(Base):
     )
     occurred_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_refund: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Who is owed the money back. Can differ from staff_id, who still earned the wage.
+    refund_staff_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("practice_staff.id"), nullable=True, index=True
+    )
+    refund_paid: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    refund_paid_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 

@@ -19,15 +19,19 @@ from app.modules.practice.ledgers import get_practice_ledger
 from app.modules.practice.models import (
     EntryType,
     PracticeEntry,
+    PracticeExpense,
     PracticeLedger,
     PracticeProject,
     PracticeStaff,
     PracticeStaffWageHistory,
+    PracticeTravel,
     PracticeWage,
 )
+from app.modules.practice.refunds import assert_refund_staff, merge_refund, wage_refund_staff_id
 from app.modules.practice.schemas import (
     StaffCreate,
     StaffOut,
+    StaffRefundOut,
     StaffStatementOut,
     StaffUpdate,
     StaffWageHistoryOut,
@@ -49,6 +53,14 @@ _WAGE_PERIODS = {"day", "week", "biweekly", "monthly"}
 def _money(value) -> Decimal:
     n = to_decimal(value)
     return n.quantize(Decimal("0.01"))
+
+
+def _expense_refund_label(row: PracticeExpense) -> str:
+    qty = _money(getattr(row, "quantity", None) or 1)
+    if qty == 1:
+        return row.description
+    shown = str(int(qty)) if qty == qty.to_integral_value() else f"{qty:.2f}"
+    return f"{row.description} × {shown}"
 
 
 def _blank(value: str | None) -> str | None:
@@ -400,10 +412,25 @@ def _staff_out(row: PracticeStaff, db: Session | None = None) -> StaffOut:
     return data
 
 
+def _checked_wage_refund(
+    db: Session,
+    profile_id: int,
+    is_refund: bool,
+    refund_staff_id: int | None,
+) -> int | None:
+    target = wage_refund_staff_id(is_refund, refund_staff_id)
+    if target is None:
+        return None
+    return assert_refund_staff(db, profile_id, target)
+
+
 def _wage_out(db: Session, row: PracticeWage) -> WageOut:
     staff = db.get(PracticeStaff, row.staff_id)
     project = db.get(PracticeProject, row.project_id)
     led = db.get(PracticeLedger, row.ledger_id) if row.ledger_id else None
+    refund_who = (
+        db.get(PracticeStaff, row.refund_staff_id) if getattr(row, "refund_staff_id", None) else None
+    )
     return WageOut(
         id=row.id,
         project_id=row.project_id,
@@ -422,6 +449,11 @@ def _wage_out(db: Session, row: PracticeWage) -> WageOut:
         additions=_line_outs(row.additions),
         occurred_on=row.occurred_on,
         notes=row.notes,
+        is_refund=bool(getattr(row, "is_refund", False)),
+        refund_staff_id=getattr(row, "refund_staff_id", None),
+        refund_staff_name=refund_who.name if refund_who else None,
+        refund_paid=bool(getattr(row, "refund_paid", False)),
+        refund_paid_on=getattr(row, "refund_paid_on", None),
         created_at=row.created_at,
     )
 
@@ -514,6 +546,15 @@ def list_staff(
         )
     rows = query.order_by(PracticeStaff.name.asc()).limit(limit).all()
     return [_staff_out(r, db) for r in rows]
+
+
+@router.get("/staff/refunds", response_model=list[StaffRefundOut])
+def list_staff_refunds(
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Every refund owed to staff, across all projects."""
+    return _staff_refunds(db, profile_id, None)
 
 
 @router.post("/staff", response_model=StaffOut, status_code=201)
@@ -699,8 +740,126 @@ def staff_statement(
         staff=_staff_out(row, db),
         wages=outs,
         wage_history=history,
+        refunds=_staff_refunds(db, profile_id, row.id),
         totals=SupplierSpendTotals(spent=_money(paid), count=len(outs)),
     )
+
+
+def _staff_refunds(db: Session, profile_id: int, staff_id: int | None) -> list[StaffRefundOut]:
+    """Refunds owed to one staff member, or to every staff member when staff_id is None."""
+    names = {
+        row.id: row.name
+        for row in db.query(PracticeStaff)
+        .filter(PracticeStaff.user_profile_id == profile_id)
+        .all()
+    }
+    items: list[StaffRefundOut] = []
+    expenses = db.query(PracticeExpense).filter(
+        PracticeExpense.user_profile_id == profile_id,
+        PracticeExpense.is_refund.is_(True),
+        PracticeExpense.is_archived.is_(False),
+    )
+    if staff_id is not None:
+        expenses = expenses.filter(PracticeExpense.staff_id == staff_id)
+    else:
+        expenses = expenses.filter(PracticeExpense.staff_id.isnot(None))
+    for row in expenses.all():
+        owed = row.staff_id
+        if owed is None:
+            continue
+        project = db.get(PracticeProject, row.project_id)
+        items.append(
+            StaffRefundOut(
+                source="expense",
+                id=row.id,
+                project_id=row.project_id,
+                project_name=project.name if project else None,
+                staff_id=owed,
+                staff_name=names.get(owed) or "Staff",
+                label=_expense_refund_label(row),
+                amount=_money(row.amount),
+                occurred_on=row.incurred_on,
+                refund_paid=bool(row.refund_paid),
+                refund_paid_on=row.refund_paid_on,
+            )
+        )
+    wages = db.query(PracticeWage).filter(
+        PracticeWage.user_profile_id == profile_id,
+        PracticeWage.is_refund.is_(True),
+    )
+    if staff_id is not None:
+        wages = wages.filter(PracticeWage.refund_staff_id == staff_id)
+    else:
+        wages = wages.filter(PracticeWage.refund_staff_id.isnot(None))
+    for row in wages.all():
+        owed = row.refund_staff_id
+        if owed is None:
+            continue
+        project = db.get(PracticeProject, row.project_id)
+        if row.kind == "commission":
+            label = (row.override_reason or "").strip() or "Commission"
+        elif row.kind == "absence":
+            label = (row.override_reason or "").strip() or "Absence"
+        else:
+            label = (row.notes or "").strip() or "Wages"
+        earner_name = names.get(row.staff_id)
+        if earner_name and row.staff_id != owed:
+            label = f"{earner_name} · {label}"
+        items.append(
+            StaffRefundOut(
+                source="wage",
+                id=row.id,
+                project_id=row.project_id,
+                project_name=project.name if project else None,
+                staff_id=owed,
+                staff_name=names.get(owed) or "Staff",
+                label=label,
+                amount=_money(row.amount),
+                occurred_on=row.occurred_on,
+                refund_paid=bool(row.refund_paid),
+                refund_paid_on=row.refund_paid_on,
+            )
+        )
+    travels = db.query(PracticeTravel).filter(
+        PracticeTravel.user_profile_id == profile_id,
+        PracticeTravel.is_refund.is_(True),
+    )
+    if staff_id is not None:
+        travels = travels.filter(PracticeTravel.staff_id == staff_id)
+    else:
+        travels = travels.filter(PracticeTravel.staff_id.isnot(None))
+    for row in travels.all():
+        owed = row.staff_id
+        if owed is None:
+            continue
+        project = db.get(PracticeProject, row.project_id)
+        items.append(
+            StaffRefundOut(
+                source="travel",
+                id=row.id,
+                project_id=row.project_id,
+                project_name=project.name if project else None,
+                staff_id=owed,
+                staff_name=names.get(owed) or "Staff",
+                label=(row.notes or "").strip() or "Travel",
+                amount=_money(row.amount),
+                occurred_on=row.occurred_on,
+                refund_paid=bool(row.refund_paid),
+                refund_paid_on=row.refund_paid_on,
+            )
+        )
+    if staff_id is None:
+        items.sort(
+            key=lambda item: (
+                (item.staff_name or "").lower(),
+                item.occurred_on or date.min,
+                item.source,
+                item.id,
+            )
+        )
+    else:
+        items.sort(key=lambda item: (item.occurred_on or date.min, item.source, item.id))
+    return items
 
 
 def _list_wage_history(db: Session, profile_id: int, staff_id: int) -> list[StaffWageHistoryOut]:
@@ -780,6 +939,10 @@ def create_wage(
         additions=settled["additions"],
         occurred_on=body.occurred_on or date.today(),
         notes=_blank(body.notes),
+        is_refund=bool(body.is_refund),
+        refund_staff_id=_checked_wage_refund(db, profile_id, bool(body.is_refund), body.refund_staff_id),
+        refund_paid=False,
+        refund_paid_on=None,
     )
     db.add(row)
     db.flush()
@@ -829,6 +992,15 @@ def update_wage(
         get_practice_ledger(db, profile_id, data["ledger_id"], expect_type="expense")
     if "notes" in data:
         data["notes"] = _blank(data["notes"]) if isinstance(data["notes"], str) else data["notes"]
+    data.update(merge_refund(row, data, clear_staff=False, db=db, profile_id=profile_id))
+    if "is_refund" in data or "refund_staff_id" in data:
+        want_refund = bool(data["is_refund"]) if "is_refund" in data else bool(row.is_refund)
+        chosen = data["refund_staff_id"] if "refund_staff_id" in data else row.refund_staff_id
+        data["is_refund"] = want_refund
+        data["refund_staff_id"] = _checked_wage_refund(db, profile_id, want_refund, chosen)
+        if not want_refund:
+            data["refund_paid"] = False
+            data["refund_paid_on"] = None
     for key, value in data.items():
         setattr(row, key, value)
     _sync_wage_trail(db, profile_id, row)

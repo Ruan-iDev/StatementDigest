@@ -5,7 +5,7 @@
 Only project-owned paths (not `node_modules` / `.venv` contents).
 
 ```text
-App - LedgerFlow/
+Flow/
 │
 ├── README.md                 # Quick start (run backend + frontend)
 ├── package.json              # Root: npm run dev starts full stack

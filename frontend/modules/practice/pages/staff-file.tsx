@@ -128,6 +128,77 @@ export function PracticeStaffFilePage() {
 
       <Card>
         <CardHeader>
+          <CardTitle>Refunds</CardTitle>
+          <CardDescription>
+            Expenses, wages, and traveling marked Refund on a project file. Paid lines are struck
+            through.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {(() => {
+            const refunds = data?.refunds || [];
+            const outstanding = refunds
+              .filter((row) => !row.refund_paid)
+              .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+            const paidTotal = refunds
+              .filter((row) => row.refund_paid)
+              .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+            if (refunds.length === 0) {
+              return (
+                <p className="text-sm text-muted-foreground">
+                  No refunds yet. Tick Refund on a project expense, wage, or traveling line.
+                </p>
+              );
+            }
+            const kindLabel = (source: string) =>
+              source === "wage" ? "Wages" : source === "travel" ? "Travel" : "Expense";
+            return (
+              <>
+                <div className="flex flex-wrap gap-4 text-sm">
+                  <span>
+                    Outstanding{" "}
+                    <span className="font-semibold tabular-nums">{formatMoney(outstanding)}</span>
+                  </span>
+                  <span>
+                    Paid <span className="font-semibold tabular-nums">{formatMoney(paidTotal)}</span>
+                  </span>
+                </div>
+                {refunds.map((row) => (
+                  <Link
+                    key={`${row.source}-${row.id}`}
+                    href={`/practice/file?id=${row.project_id}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-transparent px-1 py-2 text-sm hover:border-[hsl(var(--neon-magenta)/0.45)]"
+                  >
+                    <span className="min-w-0">
+                      <span className={row.refund_paid ? "font-medium text-muted-foreground line-through" : "font-medium"}>
+                        {row.label}
+                      </span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {[
+                          kindLabel(row.source),
+                          row.project_name || "Project",
+                          row.occurred_on ? formatDate(row.occurred_on) : null,
+                          row.refund_paid
+                            ? row.refund_paid_on
+                              ? `Paid ${formatDate(row.refund_paid_on)}`
+                              : "Paid"
+                            : "Outstanding",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    <span className="tabular-nums font-semibold">{formatMoney(row.amount)}</span>
+                  </Link>
+                ))}
+              </>
+            );
+          })()}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Wage increases</CardTitle>
           <CardDescription>
             Dated rate changes on this staff card for future wages. Oldest at the top. Past payments
@@ -227,6 +298,7 @@ export function PracticeStaffFilePage() {
                       w.kind !== "commission" && w.kind !== "absence" && (w.deductions || []).length
                         ? `less ${(w.deductions || []).map((d) => d.description).join(", ")}`
                         : null,
+                      w.is_refund ? (w.refund_paid ? "Refund · paid" : "Refund") : null,
                       w.kind !== "commission" && w.kind !== "absence" ? w.notes || null : null,
                     ]
                       .filter(Boolean)

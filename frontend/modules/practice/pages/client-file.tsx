@@ -23,6 +23,8 @@ import {
   clientFileHref,
   documentEditorHref,
   documentStatusLabel,
+  invoiceBalanceOf,
+  moneyNumber,
   type ClientFileTab,
   type PartyWrite,
   type PracticeDocument,
@@ -223,8 +225,9 @@ export function PracticeClientFilePage() {
   }
 
   function openPayment(row: PracticeDocument) {
+    const due = invoiceBalanceOf(row);
     setPayRow(row);
-    setPayAmount(String(row.amount));
+    setPayAmount(due > 0.004 ? String(due) : String(row.amount));
     setPayDate(todayIso());
     setPayMethod("eft");
     setPayNote("");
@@ -539,8 +542,13 @@ export function PracticeClientFilePage() {
                   </div>
                   <div className="flex flex-col items-end gap-2" onClick={(e) => e.stopPropagation()}>
                     <span className="text-sm font-semibold tabular-nums">{formatMoney(row.amount)}</span>
+                    {moneyNumber(row.amount_paid) > 0.004 && invoiceBalanceOf(row) > 0.004 && (
+                      <span className="text-[11px] tabular-nums text-muted-foreground">
+                        {formatMoney(row.amount_paid)} paid · {formatMoney(invoiceBalanceOf(row))} due
+                      </span>
+                    )}
                     <div className="flex flex-wrap justify-end gap-2">
-                      {row.status !== "paid" && row.status !== "void" && (
+                      {row.status !== "void" && (row.status !== "paid" || invoiceBalanceOf(row) > 0.004) && (
                         <Button
                           type="button"
                           size="sm"
@@ -612,13 +620,20 @@ export function PracticeClientFilePage() {
         title="Payment received"
         description={
           payRow
-            ? `Mark ${payRow.number} as Paid. The invoice and its PDF printout get a Paid — Thank you stamp.`
+            ? moneyNumber(payAmount) + 0.004 >= invoiceBalanceOf(payRow) && invoiceBalanceOf(payRow) > 0
+              ? `This clears ${payRow.number}. The invoice and its PDF get a Paid — Thank you stamp.`
+              : `${payRow.number} stays open, so the next part payment can be allocated to it.`
             : undefined
         }
       >
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label>Amount received</Label>
+            {payRow && invoiceBalanceOf(payRow) > 0.004 && (
+              <p className="text-[11px] text-muted-foreground">
+                {formatMoney(invoiceBalanceOf(payRow))} due before this receipt.
+              </p>
+            )}
             <Input
               type="number"
               step="0.01"
@@ -654,7 +669,13 @@ export function PracticeClientFilePage() {
               Cancel
             </Button>
             <Button type="button" onClick={() => void submitPayment()} disabled={paying || !payAmount}>
-              {paying ? "Saving…" : "Mark as Paid"}
+              {paying
+                ? "Saving…"
+                : payRow &&
+                    invoiceBalanceOf(payRow) > 0 &&
+                    moneyNumber(payAmount) + 0.004 < invoiceBalanceOf(payRow)
+                  ? "Record part payment"
+                  : "Mark as Paid"}
             </Button>
           </div>
         </div>

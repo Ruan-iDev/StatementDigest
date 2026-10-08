@@ -13,6 +13,7 @@ import { useModuleFlags } from "@/modules/practice/flags-provider";
 import { FeatureOffPage } from "@/modules/practice/pages/disabled";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
 import {
+  expenseQuantityLabel,
   formatWageDays,
   type PracticeEntry,
   type PracticeStaff,
@@ -177,14 +178,15 @@ function CostingSheet({
   const income = num(data.totals.invoices);
   const projectExpenses = num(data.totals.expenses);
   const wagesTotal = wages.reduce((s, w) => s + num(w.amount), 0);
+  const travelTotal = travelRows.reduce((s, t) => s + num(t.amount), 0);
   const profit = income - projectExpenses;
   const marginPct = income > 0 ? (profit / income) * 100 : null;
 
   const invoiceBlocks = invoices.map((inv) => {
     const hits = payments.filter((p) => paymentHitsInvoice(p, inv.id));
-    const paid =
-      inv.status === "paid" || hits.length > 0 ? num(inv.amount) : 0;
-    return { inv, hits, paid, unpaid: num(inv.amount) - paid };
+    const paid = inv.amount_paid != null && inv.amount_paid !== "" ? num(inv.amount_paid) : inv.status === "paid" ? num(inv.amount) : 0;
+    const unpaid = inv.balance != null && inv.balance !== "" ? num(inv.balance) : Math.max(0, num(inv.amount) - paid);
+    return { inv, hits, paid, unpaid };
   });
   const paidTotal = invoiceBlocks.reduce((s, b) => s + b.paid, 0);
   const unpaidTotal = invoiceBlocks.reduce((s, b) => s + b.unpaid, 0);
@@ -214,6 +216,7 @@ function CostingSheet({
     data.project.started_on ||
     expenses[0]?.incurred_on ||
     wages[0]?.occurred_on ||
+    travelRows[0]?.occurred_on ||
     new Date().toISOString().slice(0, 10);
 
   expenses.forEach((ex) => {
@@ -221,7 +224,9 @@ function CostingSheet({
       key: `e-${ex.id}`,
       date: ex.incurred_on || fallbackDay,
       label: ex.description,
-      detail: [ex.supplier_name || ex.vendor_name, ex.ledger_name].filter(Boolean).join(" · "),
+      detail: [expenseQuantityLabel(ex.quantity), ex.supplier_name || ex.vendor_name, ex.ledger_name]
+        .filter(Boolean)
+        .join(" · "),
       amount: num(ex.amount),
       kind: "expense",
     });
@@ -245,6 +250,25 @@ function CostingSheet({
         .join(" · "),
       amount: num(w.amount),
       kind: w.kind === "absence" ? "absence" : "wage",
+    });
+  });
+  travelRows.forEach((t) => {
+    const km = num(t.km);
+    const price = num(t.price_per_litre);
+    pushWeek(t.occurred_on, fallbackDay, {
+      key: `t-${t.id}`,
+      date: t.occurred_on || fallbackDay,
+      label: `Travel · ${t.staff_name || "Staff"}`,
+      detail: [
+        km > 0 ? `${km.toLocaleString("en-ZA")} km` : null,
+        price > 0 ? `${formatMoney(t.price_per_litre, currency)}/L` : null,
+        t.ledger_name,
+        t.notes?.trim() || null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      amount: num(t.amount),
+      kind: "travel",
     });
   });
 
@@ -290,7 +314,7 @@ function CostingSheet({
             <img src={logoUrl} alt="" className="h-16 w-auto max-w-[200px] object-contain" />
           )}
         </div>
-        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
           <div className="rounded-xl bg-muted/40 px-4 py-3">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
               Project income
@@ -305,7 +329,14 @@ function CostingSheet({
             <p className="mt-1 text-xl font-semibold tabular-nums">
               {formatMoney(projectExpenses, currency)}
             </p>
-            <p className="text-[11px] text-muted-foreground">Excludes wages</p>
+            <p className="text-[11px] text-muted-foreground">Excludes wages and traveling</p>
+          </div>
+          <div className="rounded-xl bg-[hsl(var(--neon-cyan)/0.16)] px-4 py-3">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              Traveling
+            </p>
+            <p className="mt-1 text-xl font-semibold tabular-nums">{formatMoney(travelTotal, currency)}</p>
+            <p className="text-[11px] text-muted-foreground">Mileage and fuel</p>
           </div>
           <div className="rounded-xl bg-[hsl(var(--neon-amber)/0.22)] px-4 py-3">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -322,7 +353,7 @@ function CostingSheet({
               {marginPct == null ? "—" : `${marginPct.toFixed(1)}%`}
             </p>
             <p className="text-[11px] text-muted-foreground">
-              {formatMoney(profit, currency)} · wages excluded
+              {formatMoney(profit, currency)} before wages and traveling
             </p>
           </div>
         </div>
@@ -535,11 +566,11 @@ function CostingSheet({
         <section className="px-8 py-7">
           <div className="border-b-2 border-foreground/80 pb-2">
             <h3 className="text-lg font-semibold tracking-tight">Project costs</h3>
-            <p className="text-xs text-muted-foreground">Monday to Sunday · expenses and wages</p>
+            <p className="text-xs text-muted-foreground">Monday to Sunday · expenses, wages, and traveling</p>
           </div>
           <div className="mt-5 space-y-7">
             {weeks.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No expenses or wages yet.</p>
+              <p className="text-sm text-muted-foreground">No expenses, wages, or traveling yet.</p>
             ) : (
               weeks.map((week) => (
                 <div key={week.label} className="space-y-2">
@@ -549,14 +580,17 @@ function CostingSheet({
                   <ul className="space-y-1.5">
                     {week.rows.map((row) => {
                       const isWage = row.kind === "wage" || row.kind === "absence";
+                      const isTravel = row.kind === "travel";
                       return (
                         <li
                           key={row.key}
                           className={cn(
                             "flex items-start justify-between gap-3 rounded-md px-2 py-1 text-sm",
-                            isWage
-                              ? "bg-[hsl(var(--neon-amber)/0.16)]"
-                              : "bg-[hsl(var(--neon-blue)/0.14)]"
+                            isTravel
+                              ? "bg-[hsl(var(--neon-cyan)/0.14)]"
+                              : isWage
+                                ? "bg-[hsl(var(--neon-amber)/0.16)]"
+                                : "bg-[hsl(var(--neon-blue)/0.14)]"
                           )}
                         >
                           <span className="min-w-0">
@@ -564,12 +598,14 @@ function CostingSheet({
                               <span
                                 className={cn(
                                   "mr-1.5 rounded px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                                  isWage
-                                    ? "bg-[hsl(var(--neon-amber)/0.35)]"
-                                    : "bg-[hsl(var(--neon-blue)/0.32)]"
+                                  isTravel
+                                    ? "bg-[hsl(var(--neon-cyan)/0.32)]"
+                                    : isWage
+                                      ? "bg-[hsl(var(--neon-amber)/0.35)]"
+                                      : "bg-[hsl(var(--neon-blue)/0.32)]"
                                 )}
                               >
-                                {isWage ? "Wage" : "Expense"}
+                                {isTravel ? "Travel" : isWage ? "Wage" : "Expense"}
                               </span>
                               {row.label}
                             </span>
@@ -585,7 +621,7 @@ function CostingSheet({
                     })}
                   </ul>
                   <div className="flex justify-between rounded-md bg-[hsl(var(--neon-blue)/0.18)] px-2.5 py-1.5 text-[13px]">
-                    <span>Week total expenses</span>
+                    <span>Week total</span>
                     <span className="tabular-nums font-semibold">{formatMoney(week.weekTotal, currency)}</span>
                   </div>
                 </div>
@@ -601,9 +637,15 @@ function CostingSheet({
               <span>Total wages</span>
               <span className="tabular-nums">{formatMoney(wagesTotal, currency)}</span>
             </div>
+            <div className="flex justify-between rounded-md bg-[hsl(var(--neon-cyan)/0.16)] px-2.5 py-1.5 text-sm font-semibold">
+              <span>Total traveling</span>
+              <span className="tabular-nums">{formatMoney(travelTotal, currency)}</span>
+            </div>
             <div className="flex justify-between rounded-md bg-[hsl(var(--neon-blue)/0.18)] px-2.5 py-1.5 text-base font-semibold">
               <span>Total project expenses</span>
-              <span className="tabular-nums">{formatMoney(projectExpenses + wagesTotal, currency)}</span>
+              <span className="tabular-nums">
+                {formatMoney(projectExpenses + wagesTotal + travelTotal, currency)}
+              </span>
             </div>
           </div>
         </section>
@@ -781,7 +823,7 @@ export function PracticeStatementPage() {
       <div ref={printRef} className="bg-background">
       {tab === "flow" && (
         <div className="space-y-6">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Card>
               <CardHeader>
                 <CardDescription>Quoted</CardDescription>
@@ -798,6 +840,17 @@ export function PracticeStatementPage() {
               <CardHeader>
                 <CardDescription>Running costs</CardDescription>
                 <CardTitle className="text-lg tabular-nums">{formatMoney(data.totals.expenses, currency)}</CardTitle>
+              </CardHeader>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardDescription>Traveling</CardDescription>
+                <CardTitle className="text-lg tabular-nums">
+                  {formatMoney(
+                    (travels.length ? travels : data.travels || []).reduce((s, t) => s + num(t.amount), 0),
+                    currency
+                  )}
+                </CardTitle>
               </CardHeader>
             </Card>
             <Card>
@@ -894,6 +947,12 @@ export function PracticeStatementPage() {
                       {inv.income_ledger_name && (
                         <span className="text-muted-foreground"> · {inv.income_ledger_name}</span>
                       )}
+                      {inv.balance != null && num(inv.balance) > 0.004 && num(inv.amount_paid) > 0.004 && (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          · {formatMoney(inv.amount_paid, currency)} paid · {formatMoney(inv.balance, currency)} due
+                        </span>
+                      )}
                     </span>
                     <span className="tabular-nums font-semibold">{formatMoney(inv.amount, currency)}</span>
                   </div>
@@ -917,7 +976,7 @@ export function PracticeStatementPage() {
                       <span className="font-medium">{ex.description}</span>
                       <span className="text-muted-foreground">
                         {" "}
-                        · {[ex.supplier_name || ex.vendor_name, ex.ledger_name || "Ledger", ex.incurred_on ? formatDate(ex.incurred_on) : null]
+                        · {[expenseQuantityLabel(ex.quantity), ex.supplier_name || ex.vendor_name, ex.ledger_name || "Ledger", ex.incurred_on ? formatDate(ex.incurred_on) : null]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>

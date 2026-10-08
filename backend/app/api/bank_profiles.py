@@ -37,7 +37,7 @@ def list_profiles(
 
 @router.get("/supported-banks")
 def supported_banks():
-    """Banks LedgerFlow has calibrated — used by the guided profile picker.
+    """Banks Flow has calibrated — used by the guided profile picker.
 
     Users never calibrate statements themselves; they only pick from this list.
     """

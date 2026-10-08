@@ -250,6 +250,8 @@ export function PracticeDocumentEditorPage() {
   const [disclaimer, setDisclaimer] = useState<string | null>(null);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [docStatus, setDocStatus] = useState<string>("draft");
+  const [amountPaid, setAmountPaid] = useState(0);
+  const [balanceDue, setBalanceDue] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -303,6 +305,8 @@ export function PracticeDocumentEditorPage() {
           setBank(doc.bank || null);
           setDisclaimer(doc.disclaimer || null);
           setDocStatus(doc.status || "draft");
+          setAmountPaid(Number(doc.amount_paid) || 0);
+          setBalanceDue(Number(doc.balance) || 0);
           setLines(
             doc.lines?.length
               ? doc.lines.map((l) =>
@@ -642,6 +646,8 @@ export function PracticeDocumentEditorPage() {
       setSavedId(doc.id);
       setNumber(doc.number);
       setDocStatus(doc.status || "draft");
+      setAmountPaid(Number(doc.amount_paid) || 0);
+      setBalanceDue(Number(doc.balance) || 0);
       lastSaved.current = formFingerprint();
       if (!opts?.stay) {
         allowLeave.current = true;
@@ -800,6 +806,11 @@ export function PracticeDocumentEditorPage() {
                   {kind === "invoice" && docStatus === "paid" && (
                     <p className="mt-2 text-xs font-semibold uppercase tracking-[0.18em] text-red-700 dark:text-red-400">
                       {documentStatusLabel("paid")}
+                    </p>
+                  )}
+                  {kind === "invoice" && docStatus !== "paid" && amountPaid > 0.004 && balanceDue > 0.004 && (
+                    <p className="mt-2 text-xs font-semibold tabular-nums text-amber-700 dark:text-amber-300">
+                      {formatMoney(balanceDue)} due
                     </p>
                   )}
                 </td>

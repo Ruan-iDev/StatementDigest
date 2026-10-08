@@ -215,7 +215,7 @@ export function isCabinetFlowPath(pathname: string): boolean {
   return pathname === "/cabinet" || pathname.startsWith("/cabinet/");
 }
 
-export function isLedgerFlowPath(pathname: string): boolean {
+export function isFlowPath(pathname: string): boolean {
   if (pathname === "/terms" || pathname.startsWith("/terms/")) return false;
   if (isWorkFlowPath(pathname)) return false;
   if (isCabinetFlowPath(pathname)) return false;
@@ -225,7 +225,7 @@ export function isLedgerFlowPath(pathname: string): boolean {
 export function moduleForPath(pathname: string): AppModule | null {
   if (isCabinetFlowPath(pathname)) return CABINET_FLOW;
   if (isWorkFlowPath(pathname)) return WORK_FLOW;
-  if (isLedgerFlowPath(pathname)) return LEDGER_FLOW;
+  if (isFlowPath(pathname)) return LEDGER_FLOW;
   return null;
 }
 

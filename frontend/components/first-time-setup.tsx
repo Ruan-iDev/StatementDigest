@@ -217,7 +217,7 @@ export function FirstTimeSetup({ onAuthenticated }: Props) {
       const msg = err instanceof Error ? err.message : "Could not finish setup";
       if (/failed to fetch|could not reach the api|api unavailable|networkerror/i.test(msg)) {
         setError(
-          "Could not reach the local API. Fully quit LedgerFlow (Task Manager → end LedgerFlow / " +
+          "Could not reach the local API. Fully quit Flow (Task Manager → end Flow / " +
             "ledgerflow-api), then open the app once and retry. Do not rename the Data folder while open."
         );
       } else if (/invalid username or password/i.test(msg)) {
@@ -271,7 +271,7 @@ export function FirstTimeSetup({ onAuthenticated }: Props) {
         {step === "welcome" && (
           <div className="w-full max-w-lg text-center">
             <BrandLogo size="lg" />
-            <p className="mt-5 text-xs uppercase tracking-[0.2em] text-white/40">LedgerFlow</p>
+            <p className="mt-5 text-xs uppercase tracking-[0.2em] text-white/40">Flow</p>
             <h1 className="mt-4 text-3xl font-medium tracking-tight sm:text-4xl">
               Welcome, new user
             </h1>
@@ -613,7 +613,7 @@ function BrandLogo({ size = "md" }: { size?: "md" | "lg" }) {
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src="/splash-logo.svg"
-      alt="LedgerFlow"
+      alt="Flow"
       className={
         size === "lg"
           ? "mx-auto h-auto w-[min(140px,36vw)] drop-shadow-[0_0_28px_rgba(92,225,255,0.25)]"

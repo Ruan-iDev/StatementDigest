@@ -6,7 +6,7 @@
  *
  * That single flag controls both:
  *   - FirstTimeSetup wizard (when no users / force on)
- *   - Forcing the post-login “How to use LedgerFlow” guide every session
+ *   - Forcing the post-login “How to use Flow” guide every session
  *
  * When FORCE_FIRST_TIME_SETUP is false:
  *   - Existing accounts see Welcome back → simple Log in

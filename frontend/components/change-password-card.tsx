@@ -56,7 +56,7 @@ export function ChangePasswordCard() {
       <CardHeader>
         <CardTitle>Change login password</CardTitle>
         <CardDescription>
-          This is the password that opens LedgerFlow (app login), not a workspace unlock. Enter your
+          This is the password that opens Flow (app login), not a workspace unlock. Enter your
           current password to change it. There is no email reset. Extra profile unlocks are reset
           with <strong>Reset login</strong> on the profile list above.
         </CardDescription>

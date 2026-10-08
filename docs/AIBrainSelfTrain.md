@@ -8,7 +8,7 @@
 ## Field note — first Discovery audit (accuracy)
 
 On a real multi-month Discovery import (~212 lines), **zero confirmed parser ghosts** were found.  
-Two lines that *looked* wrong were **present on another month’s statement** (bank-side presentation / period boundary) — not invented by LedgerFlow.
+Two lines that *looked* wrong were **present on another month’s statement** (bank-side presentation / period boundary) — not invented by Flow.
 
 **Implication for training:** do not mark “Ghost” until you have checked neighbouring statement periods.  
 **Implication for stability:** protect the parser with golden regression tests — see [PARSER_STABILITY.md](./PARSER_STABILITY.md).

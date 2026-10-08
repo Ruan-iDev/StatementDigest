@@ -1,4 +1,4 @@
-# LedgerFlow — Development Log
+# Flow — Development Log
 
 Living document. Append **newest day at the top** under [Log](#log).  
 Hours are **focused development time** for that calendar day (design + build + debug + verify), estimated from session work unless logged more precisely.
@@ -7,7 +7,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 |--------|------:|
 | **Total hours (all days)** | **~40+** (estimate across multi-session desktop product work) |
 | **Days logged** | 2+ |
-| **Last updated** | 2026-09-30 · Cabinet Flow brief (no code) · shipped app still **v2.1.3** |
+| **Last updated** | 2026-10-08 · **v2.1.4** portable EXE |
 
 ---
 
@@ -22,6 +22,19 @@ Hours are **focused development time** for that calendar day (design + build + d
 
 ## Log
 
+### 2026-10-08
+
+**Hours:** release cut  
+**Who:** Solo  
+**Branch:** `main`  
+**Shipped:** **v2.1.4** `Flow-2.1.4-Portable.exe`
+
+- Paper trail Add keeps the last date for the browser tab
+- Refunds on expenses, wages, and traveling, including paid dates
+- Invoice part payments, expense quantity, and Work Flow month profit and loss
+
+---
+
 ### 2026-09-30
 
 **Hours:** docs only  
@@ -29,7 +42,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 **Branch:** `main`  
 **Shipped:** nothing. App remains **v2.1.3**
 
-- Agreed Cabinet Flow is a fresh cabinetry module inside LedgerFlow. iDev-ERP (`mycuttinglist-app` 4.4.29, local repo under `Documents\GitHub\iDev-ERP`) is the reference product, not code to merge
+- Agreed Cabinet Flow is a fresh cabinetry module inside Flow. iDev-ERP (`mycuttinglist-app` 4.4.29, local repo under `Documents\GitHub\iDev-ERP`) is the reference product, not code to merge
 - Living brief written: `docs/CABINET_FLOW.md`
 - Pointers updated: `docs/README.md`, `MODULES.md`, `TODO.md` §5, `DECISIONS.md`, `WHAT_IS_THIS_APP.md`, `FILE_TREE.md`
 - No `cabinet_*` tables, no backend module, coming-soon hub unchanged
@@ -42,7 +55,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 **Hours:** release cut  
 **Who:** Solo  
 **Branch:** `main`  
-**Shipped:** **v2.1.3** `LedgerFlow-2.1.3-Portable.exe`
+**Shipped:** **v2.1.3** `Flow-2.1.3-Portable.exe`
 
 - First portable EXE since 2.1.1 (2.1.2 was source-only)
 - Project costing sheet, traveling, absences, print preview
@@ -55,7 +68,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 **Hours:** in progress  
 **Who:** Solo  
 **Branch:** `feature/practice-module`  
-**Shipped:** **v2.1.0** `LedgerFlow-2.1.0-Portable.exe`
+**Shipped:** **v2.1.0** `Flow-2.1.0-Portable.exe`
 
 #### Products library
 - Work Flow catalogue named **Products** (not Stock) so goods, labour, and other repeating lines fit
@@ -84,7 +97,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 **Branch:** `feature/practice-module`
 
 #### Local ports
-- Reserved **UI :3470** and **API :8470** so LedgerFlow does not sit on Next `:3000` or uvicorn `:8000`
+- Reserved **UI :3470** and **API :8470** so Flow does not sit on Next `:3000` or uvicorn `:8000`
 
 ---
 
@@ -111,7 +124,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 
 **Hours:** multi-session (desktop product track through v1.3.0)  
 **Who:** Solo  
-**Release:** **LedgerFlow v1.3.0** portable EXE  
+**Release:** **Flow v1.3.0** portable EXE  
 
 #### Desktop shell
 - Frameless window, custom titlebar, splash (logo + quotes, ≥6s)  

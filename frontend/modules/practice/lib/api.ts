@@ -24,6 +24,7 @@ import type {
   PracticeWage,
   ProjectStatement,
   ProjectWrite,
+  StaffRefund,
   StaffStatement,
   StaffWrite,
   ProductFamily,
@@ -44,9 +45,10 @@ export const practiceApi = {
     const suffix = q.toString() ? `?${q}` : "";
     return apiRequest<WorkflowOverview>(`/practice/overview${suffix}`);
   },
-  reports: (fyStartYear?: number) => {
+  reports: (fyStartYear?: number, calendarYear?: number) => {
     const q = new URLSearchParams();
     if (fyStartYear != null) q.set("fy_start_year", String(fyStartYear));
+    if (calendarYear != null) q.set("calendar_year", String(calendarYear));
     const suffix = q.toString() ? `?${q}` : "";
     return apiRequest<WorkflowReport>(`/practice/reports${suffix}`);
   },
@@ -140,6 +142,7 @@ export const practiceApi = {
         body: JSON.stringify(body),
       }),
     statement: (id: number) => apiRequest<StaffStatement>(`/practice/staff/${id}/statement`),
+    refunds: () => apiRequest<StaffRefund[]>("/practice/staff/refunds"),
     uploadPhoto: (id: number, file: File) => {
       const fd = new FormData();
       fd.append("file", file);
@@ -213,6 +216,8 @@ export const practiceApi = {
       notes?: string | null;
       deductions?: { description: string; amount: number | string }[];
       additions?: { description: string; amount: number | string }[];
+      is_refund?: boolean;
+      refund_staff_id?: number | null;
     }) => apiRequest<PracticeWage>("/practice/wages", { method: "POST", body: JSON.stringify(body) }),
     update: (
       id: number,
@@ -227,6 +232,10 @@ export const practiceApi = {
         notes?: string | null;
         deductions?: { description: string; amount: number | string }[];
         additions?: { description: string; amount: number | string }[];
+        is_refund?: boolean;
+        refund_staff_id?: number | null;
+        refund_paid?: boolean;
+        refund_paid_on?: string | null;
       }
     ) =>
       apiRequest<PracticeWage>(`/practice/wages/${id}`, {
@@ -477,6 +486,7 @@ export const practiceApi = {
       amount: number | string;
       occurred_on?: string | null;
       notes?: string | null;
+      is_refund?: boolean;
     }) =>
       apiRequest<PracticeTravel>("/practice/travels", {
         method: "POST",
@@ -492,6 +502,9 @@ export const practiceApi = {
         amount?: number | string;
         occurred_on?: string | null;
         notes?: string | null;
+        is_refund?: boolean;
+        refund_paid?: boolean;
+        refund_paid_on?: string | null;
       }
     ) =>
       apiRequest<PracticeTravel>(`/practice/travels/${travelId}`, {
@@ -509,10 +522,14 @@ export const practiceApi = {
       ledger_id: number;
       description: string;
       amount: number | string;
+      quantity?: number | string;
+      unit_amount?: number | string;
       incurred_on?: string | null;
       supplier_id?: number | null;
       vendor_name?: string | null;
       notes?: string | null;
+      is_refund?: boolean;
+      staff_id?: number | null;
     }) =>
       apiRequest<PracticeExpense>("/practice/expenses", {
         method: "POST",
@@ -524,10 +541,16 @@ export const practiceApi = {
         ledger_id?: number;
         description?: string;
         amount?: number | string;
+        quantity?: number | string;
+        unit_amount?: number | string;
         incurred_on?: string | null;
         supplier_id?: number | null;
         vendor_name?: string | null;
         notes?: string | null;
+        is_refund?: boolean;
+        staff_id?: number | null;
+        refund_paid?: boolean;
+        refund_paid_on?: string | null;
       }
     ) =>
       apiRequest<PracticeExpense>(`/practice/expenses/${expenseId}`, {

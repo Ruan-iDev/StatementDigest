@@ -9,6 +9,7 @@ import { cn, formatMoney } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CopiedRefundDateNote, RefundPaidDate } from "@/modules/practice/pages/refund-paid-date";
 import { Select } from "@/components/ui/select";
 import { TypeaheadSelect } from "@/components/ui/typeahead-select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +23,7 @@ import {
   clientFileHref,
   documentEditorHref,
   documentStatusLabel,
+  expenseQuantityLabel,
   formatWageDays,
   RFQ_EXPANSION,
   staffWagePeriodLabel,
@@ -100,6 +102,114 @@ function parseWageNumber(value: string | number | null | undefined): number {
 
 function roundCents(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function linkedInvoiceIds(entry: Pick<PracticeEntry, "document_id" | "document_ids">): number[] {
+  const ids: number[] = [];
+  for (const raw of entry.document_ids || []) {
+    const n = Number(raw);
+    if (Number.isInteger(n) && n > 0 && !ids.includes(n)) ids.push(n);
+  }
+  if (entry.document_id && !ids.includes(entry.document_id)) ids.unshift(entry.document_id);
+  return ids;
+}
+
+function invoiceCredits(
+  invoices: PracticeDocument[],
+  trail: PracticeEntry[],
+  skipEntryId?: number
+): Map<number, number> {
+  const amounts = new Map<number, number>();
+  for (const inv of invoices) {
+    if (inv.status === "void") continue;
+    amounts.set(inv.id, Number(inv.amount) || 0);
+  }
+  const credits = new Map<number, number>();
+  const pays = trail
+    .filter((entry) => entry.entry_type === "payment" && entry.id !== skipEntryId)
+    .slice()
+    .sort((a, b) => (a.occurred_on || "").localeCompare(b.occurred_on || "") || a.id - b.id);
+  for (const pay of pays) {
+    const linked = linkedInvoiceIds(pay).filter((id) => amounts.has(id));
+    if (linked.length === 0) continue;
+    let cash = Number(pay.amount) || 0;
+    if (!(cash > 0)) continue;
+    if (linked.length === 1) {
+      const id = linked[0];
+      credits.set(id, roundCents((credits.get(id) || 0) + cash));
+      continue;
+    }
+    for (const id of linked) {
+      if (cash <= 0.004) break;
+      const outstanding = roundCents((amounts.get(id) || 0) - (credits.get(id) || 0));
+      if (outstanding <= 0.004) continue;
+      const take = Math.min(outstanding, cash);
+      credits.set(id, roundCents((credits.get(id) || 0) + take));
+      cash = roundCents(cash - take);
+    }
+  }
+  return credits;
+}
+
+function invoiceStillDue(
+  invoiceId: number,
+  invoices: PracticeDocument[],
+  trail: PracticeEntry[],
+  skipEntryId?: number
+): number {
+  const inv = invoices.find((row) => row.id === invoiceId);
+  if (!inv || inv.status === "void") return 0;
+  const due = Number(inv.amount) || 0;
+  const credited = invoiceCredits(invoices, trail, skipEntryId).get(invoiceId) || 0;
+  if (credited <= 0.004 && inv.status === "paid") return 0;
+  return Math.max(0, roundCents(due - credited));
+}
+
+function stillDueAmount(
+  inv: PracticeDocument,
+  invoices: PracticeDocument[],
+  trail: PracticeEntry[],
+  skipEntryId?: number
+): number {
+  if (inv.status === "void") return 0;
+  const fromTrail = invoiceStillDue(inv.id, invoices, trail, skipEntryId);
+  // A new receipt must start from the balance the server already reduced.
+  // The trail total is the whole invoice when an earlier receipt is not on this list.
+  if (skipEntryId == null && inv.balance != null && String(inv.balance) !== "") {
+    const fromServer = Math.max(0, roundCents(Number(inv.balance) || 0));
+    return Math.min(fromServer, fromTrail);
+  }
+  return fromTrail;
+}
+
+function paymentAllocationHelp(
+  received: number,
+  remaining: number,
+  ids: number[],
+  takes: Map<number, number>,
+  dueOf: (invoiceId: number) => number
+): string {
+  if (received <= 0) {
+    return "Enter the amount received, then tick the invoices it pays. A part payment leaves the invoice open.";
+  }
+  const ticked = ids.filter((id) => (takes.get(id) || 0) > 0.004);
+  const anyPart = ticked.some((id) => (takes.get(id) || 0) + 0.004 < dueOf(id));
+  const allSettled = ticked.length > 0 && ticked.every((id) => (takes.get(id) || 0) + 0.004 >= dueOf(id));
+  if (anyPart) {
+    return remaining > 0.004
+      ? `Part payment. ${formatMoney(remaining)} is still unallocated. Ticked invoices stay open until the balance is cleared.`
+      : "Part payment. Ticked invoices stay open until the balance is cleared.";
+  }
+  if (allSettled && remaining <= 0.004) {
+    return "Fully allocated. Ticked invoices will be marked Paid.";
+  }
+  if (allSettled && remaining > 0.004) {
+    return `Ticked invoices will be marked Paid. ${formatMoney(remaining)} is still unallocated.`;
+  }
+  if (remaining > 0.004) {
+    return `Tick an open invoice to use the remaining ${formatMoney(remaining)}.`;
+  }
+  return "Enter the amount received, then tick the invoices it pays.";
 }
 
 function staffRateHint(s: Pick<PracticeStaff, "wage_amount" | "wage_period">): string | undefined {
@@ -208,6 +318,187 @@ function todayIso(): string {
   return `${y}-${m}-${day}`;
 }
 
+const TRAIL_DATE_KEY = "ledgerflow.trailDate";
+let trailDateMemory = "";
+
+function isIsoDate(iso: string): boolean {
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return false;
+  const probe = new Date(`${iso}T00:00:00`);
+  return (
+    !Number.isNaN(probe.getTime()) &&
+    probe.getFullYear() === Number(match[1]) &&
+    probe.getMonth() + 1 === Number(match[2]) &&
+    probe.getDate() === Number(match[3])
+  );
+}
+
+function rememberedTrailDate(): string {
+  if (isIsoDate(trailDateMemory)) return trailDateMemory;
+  try {
+    const stored = sessionStorage.getItem(TRAIL_DATE_KEY) || "";
+    if (isIsoDate(stored)) {
+      trailDateMemory = stored;
+      return stored;
+    }
+  } catch {
+    /* sessionStorage can be blocked; the in-memory date still covers this page. */
+  }
+  return "";
+}
+
+function rememberTrailDate(iso: string) {
+  if (!isIsoDate(iso)) return;
+  trailDateMemory = iso;
+  try {
+    sessionStorage.setItem(TRAIL_DATE_KEY, iso);
+  } catch {
+    /* Keep the in-memory date for this page load. */
+  }
+}
+
+function defaultTrailDate(): string {
+  return rememberedTrailDate() || todayIso();
+}
+
+type RefundSource = "expense" | "wage" | "travel";
+
+type RefundLine = {
+  key: string;
+  source: RefundSource;
+  id: number;
+  staffId: number;
+  staffName: string;
+  label: string;
+  kindLabel: string;
+  amount: number;
+  occurredOn: string | null;
+  paid: boolean;
+  paidOn: string | null;
+};
+
+function refundMoney(value: string | number | null | undefined): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function collectProjectRefunds(
+  expenses: PracticeExpense[],
+  wages: PracticeWage[],
+  travels: PracticeTravel[]
+): RefundLine[] {
+  const lines: RefundLine[] = [];
+  for (const ex of expenses) {
+    if (!ex.is_refund || !ex.staff_id) continue;
+    lines.push({
+      key: `expense-${ex.id}`,
+      source: "expense",
+      id: ex.id,
+      staffId: ex.staff_id,
+      staffName: ex.staff_name || "Staff",
+      label: (() => {
+        const qtyNote = expenseQuantityLabel(ex.quantity);
+        return qtyNote ? `${ex.description} ${qtyNote}` : ex.description;
+      })(),
+      kindLabel: "Expense",
+      amount: refundMoney(ex.amount),
+      occurredOn: ex.incurred_on,
+      paid: Boolean(ex.refund_paid),
+      paidOn: ex.refund_paid_on || null,
+    });
+  }
+  for (const wage of wages) {
+    const refundWho = wage.refund_staff_id || wage.staff_id;
+    if (!wage.is_refund || !refundWho) continue;
+    const label =
+      wage.kind === "commission"
+        ? wage.override_reason?.trim() || "Commission"
+        : wage.kind === "absence"
+          ? wage.override_reason?.trim() || "Absence"
+          : wage.notes?.trim() || "Wages";
+    const owedFor =
+      wage.staff_name && wage.refund_staff_id && wage.refund_staff_id !== wage.staff_id
+        ? `${wage.staff_name} · ${label}`
+        : label;
+    lines.push({
+      key: `wage-${wage.id}`,
+      source: "wage",
+      id: wage.id,
+      staffId: refundWho,
+      staffName: wage.refund_staff_name || wage.staff_name || "Staff",
+      label: owedFor,
+      kindLabel: "Wages",
+      amount: refundMoney(wage.amount),
+      occurredOn: wage.occurred_on,
+      paid: Boolean(wage.refund_paid),
+      paidOn: wage.refund_paid_on || null,
+    });
+  }
+  for (const travel of travels) {
+    if (!travel.is_refund || !travel.staff_id) continue;
+    lines.push({
+      key: `travel-${travel.id}`,
+      source: "travel",
+      id: travel.id,
+      staffId: travel.staff_id,
+      staffName: travel.staff_name || "Staff",
+      label: travel.notes?.trim() || "Travel",
+      kindLabel: "Travel",
+      amount: refundMoney(travel.amount),
+      occurredOn: travel.occurred_on,
+      paid: Boolean(travel.refund_paid),
+      paidOn: travel.refund_paid_on || null,
+    });
+  }
+  lines.sort((a, b) => {
+    const da = a.occurredOn || "";
+    const db = b.occurredOn || "";
+    if (da !== db) return da.localeCompare(db);
+    return a.key.localeCompare(b.key);
+  });
+  return lines;
+}
+
+function refundColumns(lines: RefundLine[]) {
+  const map = new Map<number, { staffId: number; staffName: string; lines: RefundLine[] }>();
+  for (const line of lines) {
+    const current = map.get(line.staffId) || {
+      staffId: line.staffId,
+      staffName: line.staffName,
+      lines: [],
+    };
+    current.lines.push(line);
+    if (line.staffName) current.staffName = line.staffName;
+    map.set(line.staffId, current);
+  }
+  return [...map.values()].sort((a, b) => a.staffName.localeCompare(b.staffName));
+}
+
+function RefundTick({
+  checked,
+  onChange,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  hint: string;
+}) {
+  return (
+    <div className="space-y-1">
+      <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-[hsl(var(--neon-magenta))]"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        Refund
+      </label>
+      {checked && <p className="text-[11px] text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
 function addCalendarDays(iso: string, extra: number): string {
   const d = new Date(`${iso}T12:00:00`);
   if (Number.isNaN(d.getTime())) return iso;
@@ -243,7 +534,8 @@ function isEditableTrail(entry: PracticeEntry): boolean {
     entry.entry_type === "meeting" ||
     entry.entry_type === "payment" ||
     entry.entry_type === "expense" ||
-    entry.entry_type === "wage"
+    entry.entry_type === "wage" ||
+    entry.entry_type === "travel"
   );
 }
 
@@ -275,19 +567,23 @@ export function PracticeProjectFilePage() {
   const [addType, setAddType] = useState<AddKind>("note");
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
-  const [noteDate, setNoteDate] = useState(todayIso);
+  const [noteDate, setNoteDate] = useState(defaultTrailDate);
   const [expenseDesc, setExpenseDesc] = useState("");
   const [expenseSupplierId, setExpenseSupplierId] = useState<number | null>(null);
   const [expenseSupplierName, setExpenseSupplierName] = useState("");
   const [expenseSupplierTrading, setExpenseSupplierTrading] = useState<string | null>(null);
   const [expenseAmount, setExpenseAmount] = useState("");
+  const [expenseQty, setExpenseQty] = useState("1");
+  const [copyingExpense, setCopyingExpense] = useState(false);
   const [expenseLedgerId, setExpenseLedgerId] = useState("");
   const [addingExpenseLedger, setAddingExpenseLedger] = useState(false);
   const [newExpenseLedgerName, setNewExpenseLedgerName] = useState("");
   const [addingExpenseVendor, setAddingExpenseVendor] = useState(false);
   const [newExpenseVendorName, setNewExpenseVendorName] = useState("");
   const [vendorPickerKey, setVendorPickerKey] = useState(0);
-  const [expenseDate, setExpenseDate] = useState(todayIso);
+  const [expenseDate, setExpenseDate] = useState(defaultTrailDate);
+  const [expenseRefund, setExpenseRefund] = useState(false);
+  const [expenseStaffId, setExpenseStaffId] = useState("");
   const [projectExpenses, setProjectExpenses] = useState<PracticeExpense[]>([]);
   const [editingEntry, setEditingEntry] = useState<PracticeEntry | null>(null);
   const [linkDocs, setLinkDocs] = useState<PracticeDocument[]>([]);
@@ -295,7 +591,7 @@ export function PracticeProjectFilePage() {
   const [linkBusy, setLinkBusy] = useState(false);
   const [linkClientOnly, setLinkClientOnly] = useState(false);
   const [payAmount, setPayAmount] = useState("");
-  const [payDate, setPayDate] = useState(todayIso);
+  const [payDate, setPayDate] = useState(defaultTrailDate);
   const [payMethod, setPayMethod] = useState("eft");
   const [payNote, setPayNote] = useState("");
   const [payInvoiceIds, setPayInvoiceIds] = useState<number[]>([]);
@@ -304,7 +600,7 @@ export function PracticeProjectFilePage() {
   const [projectQuotes, setProjectQuotes] = useState<PracticeDocument[]>([]);
   const [meetTitle, setMeetTitle] = useState("");
   const [meetBody, setMeetBody] = useState("");
-  const [meetDate, setMeetDate] = useState(todayIso);
+  const [meetDate, setMeetDate] = useState(defaultTrailDate);
   const [meetTime, setMeetTime] = useState(nowTime);
   const [staffList, setStaffList] = useState<PracticeStaff[]>([]);
   const [projectWages, setProjectWages] = useState<PracticeWage[]>([]);
@@ -314,8 +610,9 @@ export function PracticeProjectFilePage() {
   const [travelKm, setTravelKm] = useState("");
   const [travelPrice, setTravelPrice] = useState("");
   const [travelAmount, setTravelAmount] = useState("");
-  const [travelDate, setTravelDate] = useState(todayIso);
+  const [travelDate, setTravelDate] = useState(defaultTrailDate);
   const [travelNote, setTravelNote] = useState("");
+  const [travelRefund, setTravelRefund] = useState(false);
   const [wageStaffId, setWageStaffId] = useState("");
   const [wageAmount, setWageAmount] = useState("");
   const [wageDays, setWageDays] = useState("");
@@ -323,11 +620,16 @@ export function PracticeProjectFilePage() {
   const [wageRatePeriod, setWageRatePeriod] = useState("week");
   const [wageDeductions, setWageDeductions] = useState<WageLineDraft[]>([]);
   const [wageAdditions, setWageAdditions] = useState<WageLineDraft[]>([]);
-  const [wageDate, setWageDate] = useState(todayIso);
+  const [wageDate, setWageDate] = useState(defaultTrailDate);
   const [wageNote, setWageNote] = useState("");
   const [wageOverride, setWageOverride] = useState(false);
   const [wageAbsent, setWageAbsent] = useState(false);
   const [wageReason, setWageReason] = useState("");
+  const [wageRefund, setWageRefund] = useState(false);
+  const [wageRefundStaffId, setWageRefundStaffId] = useState("");
+  const [refundsOpen, setRefundsOpen] = useState(false);
+  const [refundDraftOn, setRefundDraftOn] = useState<Record<string, string>>({});
+  const [refundSavingKey, setRefundSavingKey] = useState<string | null>(null);
 
   const validId = Number.isFinite(id) && id > 0;
 
@@ -459,6 +761,7 @@ export function PracticeProjectFilePage() {
   function closeAdd() {
     setAddOpen(false);
     setEditingEntry(null);
+    setCopyingExpense(false);
   }
 
   function trailLedgerName(entry: PracticeEntry): string | null {
@@ -506,32 +809,43 @@ export function PracticeProjectFilePage() {
       .some((v) => String(v).toLowerCase().includes(q));
   }
 
+  function applyTrailDate(value: string, apply: (next: string) => void) {
+    apply(value);
+    if (!editingEntry) rememberTrailDate(value);
+  }
+
   function openAdd(type: AddKind = "note", opts?: { invoiceId?: number }) {
     setEditingEntry(null);
+    setCopyingExpense(false);
     setAddType(type);
     setAddOpen(true);
-    if (type === "note") setNoteDate(todayIso());
+    const trailDate = defaultTrailDate();
+    if (type === "note") setNoteDate(trailDate);
     if (type === "expense") {
-      setExpenseDate(todayIso());
+      setExpenseDate(trailDate);
+      setExpenseQty("1");
+      setExpenseRefund(false);
+      setExpenseStaffId("");
       setExpenseSupplierId(null);
       setExpenseSupplierName("");
       setExpenseSupplierTrading(null);
     }
     if (type === "meeting") {
-      setMeetDate(todayIso());
+      setMeetDate(trailDate);
       setMeetTime(nowTime());
     }
     if (type === "travel") {
-      setTravelDate(todayIso());
+      setTravelDate(trailDate);
       setTravelStaffId("");
       setTravelKm("");
       setTravelPrice("");
       setTravelAmount("");
       setTravelNote("");
+      setTravelRefund(false);
       setTravelLedgerId(defaultTravelLedgerId());
     }
     if (type === "wage") {
-      setWageDate(todayIso());
+      setWageDate(trailDate);
       setWageStaffId("");
       setWageAmount("");
       setWageDays("");
@@ -543,6 +857,8 @@ export function PracticeProjectFilePage() {
       setWageOverride(false);
       setWageAbsent(false);
       setWageReason("");
+      setWageRefund(false);
+      setWageRefundStaffId("");
       setWageLedgerId(defaultWageLedgerId());
     }
     if ((type === "quote" || type === "invoice" || type === "rfq") && project) {
@@ -557,7 +873,7 @@ export function PracticeProjectFilePage() {
     }
     if (type === "payment" && project) {
       setPayAmount("");
-      setPayDate(todayIso());
+      setPayDate(trailDate);
       setPayMethod("eft");
       setPayNote("");
       setPayInvoiceIds(opts?.invoiceId ? [opts.invoiceId] : []);
@@ -566,18 +882,23 @@ export function PracticeProjectFilePage() {
         .list("invoice", project.id)
         .then((rows) => {
           setProjectInvoices(rows);
+          const dueOf = (id: number) => {
+            const inv = rows.find((row) => row.id === id);
+            return inv ? stillDueAmount(inv, rows, entries) : 0;
+          };
           if (opts?.invoiceId) {
             const inv = rows.find((d) => d.id === opts.invoiceId);
-            if (inv) {
+            if (inv && inv.status !== "void") {
+              const due = dueOf(inv.id);
               setPayInvoiceIds([inv.id]);
-              setPayAmount(String(inv.amount));
+              if (due > 0.004) setPayAmount(String(due));
             }
             return;
           }
-          const unpaid = rows.filter((d) => d.status !== "paid" && d.status !== "void");
+          const unpaid = rows.filter((d) => d.status !== "void" && dueOf(d.id) > 0.004);
           if (unpaid.length === 1) {
             setPayInvoiceIds([unpaid[0].id]);
-            setPayAmount(String(unpaid[0].amount));
+            setPayAmount(String(dueOf(unpaid[0].id)));
           }
         })
         .catch(() => setProjectInvoices([]));
@@ -585,9 +906,41 @@ export function PracticeProjectFilePage() {
   }
   openAddRef.current = () => openAdd(addType);
 
+  function applyExpenseDraft(entry: PracticeEntry, nextDay: boolean) {
+    const ex = projectExpenses.find((row) => row.id === entry.expense_id);
+    setExpenseDesc(ex?.description || entry.title);
+    setExpenseSupplierId(ex?.supplier_id ?? null);
+    setExpenseSupplierName(ex?.supplier_name || ex?.vendor_name || "");
+    setExpenseSupplierTrading(null);
+    setExpenseQty(ex?.quantity != null && String(ex.quantity) !== "" ? String(ex.quantity) : "1");
+    const each =
+      ex?.unit_amount != null && String(ex.unit_amount) !== ""
+        ? String(ex.unit_amount)
+        : ex
+          ? String(ex.amount)
+          : entry.amount != null
+            ? String(entry.amount)
+            : "";
+    setExpenseAmount(each);
+    setExpenseLedgerId(ex ? String(ex.ledger_id) : "");
+    const base = ex?.incurred_on || entry.occurred_on || todayIso();
+    setExpenseDate(nextDay ? addCalendarDays(base, 1) : base);
+    setExpenseRefund(Boolean(ex?.is_refund));
+    setExpenseStaffId(ex?.is_refund && ex.staff_id ? String(ex.staff_id) : "");
+  }
+
+  function duplicateExpense(entry: PracticeEntry) {
+    setEditingEntry(null);
+    setCopyingExpense(true);
+    setAddType("expense");
+    setAddOpen(true);
+    applyExpenseDraft(entry, true);
+  }
+
   function openEdit(entry: PracticeEntry) {
     if (!isEditableTrail(entry)) return;
     setEditingEntry(entry);
+    setCopyingExpense(false);
     setAddType(entry.entry_type as AddKind);
     setAddOpen(true);
     if (entry.entry_type === "note") {
@@ -604,6 +957,7 @@ export function PracticeProjectFilePage() {
       setTravelAmount(t ? String(t.amount) : entry.amount != null ? String(entry.amount) : "");
       setTravelDate(t?.occurred_on || entry.occurred_on || todayIso());
       setTravelNote(t?.notes || "");
+      setTravelRefund(Boolean(t?.is_refund));
     }
     if (entry.entry_type === "meeting") {
       setMeetTitle(entry.title);
@@ -632,14 +986,7 @@ export function PracticeProjectFilePage() {
       }
     }
     if (entry.entry_type === "expense") {
-      const ex = projectExpenses.find((row) => row.id === entry.expense_id);
-      setExpenseDesc(ex?.description || entry.title);
-      setExpenseSupplierId(ex?.supplier_id ?? null);
-      setExpenseSupplierName(ex?.supplier_name || ex?.vendor_name || "");
-      setExpenseSupplierTrading(null);
-      setExpenseAmount(ex ? String(ex.amount) : entry.amount != null ? String(entry.amount) : "");
-      setExpenseLedgerId(ex ? String(ex.ledger_id) : "");
-      setExpenseDate(ex?.incurred_on || entry.occurred_on || todayIso());
+      applyExpenseDraft(entry, false);
     }
     if (entry.entry_type === "wage") {
       const w = projectWages.find((row) => row.id === entry.wage_id);
@@ -671,6 +1018,10 @@ export function PracticeProjectFilePage() {
       setWageOverride(w?.kind === "commission");
       setWageAbsent(w?.kind === "absence");
       setWageReason(w?.override_reason || "");
+      setWageRefund(Boolean(w?.is_refund));
+      setWageRefundStaffId(
+        w?.is_refund ? String(w.refund_staff_id || w.staff_id) : ""
+      );
       setWageLedgerId(w?.ledger_id ? String(w.ledger_id) : defaultWageLedgerId());
     }
   }
@@ -744,10 +1095,11 @@ export function PracticeProjectFilePage() {
           body: noteBody.trim() || undefined,
           occurred_on: noteDate || todayIso(),
         });
+        rememberTrailDate(noteDate || todayIso());
       }
       setNoteTitle("");
       setNoteBody("");
-      setNoteDate(todayIso());
+      setNoteDate(defaultTrailDate());
       closeAdd();
       await load();
     } catch (e: unknown) {
@@ -758,8 +1110,17 @@ export function PracticeProjectFilePage() {
   }
 
   async function addExpense() {
+    const qty = parseMoneyInput(expenseQty);
     if (!project || !expenseDesc.trim() || !expenseAmount || !expenseLedgerId) {
       setError("Expense needs a description, amount, and ledger");
+      return;
+    }
+    if (!(qty > 0)) {
+      setError("Quantity must be greater than zero");
+      return;
+    }
+    if (expenseRefund && !expenseStaffId) {
+      setError("Pick the staff member this refund belongs to");
       return;
     }
     setSaving(true);
@@ -770,12 +1131,17 @@ export function PracticeProjectFilePage() {
         setError("Pick or type an expense ledger");
         return;
       }
+      const each = parseMoneyInput(expenseAmount);
       const payload = {
         ledger_id: Number(ledgerId),
         description: expenseDesc.trim(),
-        amount: Number(expenseAmount),
+        quantity: qty,
+        unit_amount: each,
+        amount: roundCents(qty * each),
         incurred_on: expenseDate || todayIso(),
         supplier_id: expenseSupplierId,
+        is_refund: expenseRefund,
+        staff_id: expenseRefund ? Number(expenseStaffId) : null,
       };
       if (editingEntry) {
         if (!editingEntry.expense_id) {
@@ -788,13 +1154,17 @@ export function PracticeProjectFilePage() {
           project_id: project.id,
           ...payload,
         });
+        rememberTrailDate(expenseDate || todayIso());
       }
       setExpenseDesc("");
       setExpenseSupplierId(null);
       setExpenseSupplierName("");
       setExpenseSupplierTrading(null);
       setExpenseAmount("");
-      setExpenseDate(todayIso());
+      setExpenseQty("1");
+      setExpenseDate(defaultTrailDate());
+      setExpenseRefund(false);
+      setExpenseStaffId("");
       setAddingExpenseLedger(false);
       setNewExpenseLedgerName("");
       setAddingExpenseVendor(false);
@@ -808,9 +1178,33 @@ export function PracticeProjectFilePage() {
     }
   }
 
-  function invoicePayAmount(invoiceId: number): number {
-    const inv = projectInvoices.find((d) => d.id === invoiceId);
-    return inv ? Number(inv.amount) || 0 : 0;
+  function paymentSkipId(): number | undefined {
+    return editingEntry?.entry_type === "payment" ? editingEntry.id : undefined;
+  }
+
+  function dueFor(invoiceId: number, invoices: PracticeDocument[] = projectInvoices): number {
+    const inv = invoices.find((row) => row.id === invoiceId);
+    if (!inv) return 0;
+    return stillDueAmount(inv, invoices, entries, paymentSkipId());
+  }
+
+  function takesFor(ids: number[], received: number): Map<number, number> {
+    const takes = new Map<number, number>();
+    let left = roundCents(Math.max(0, received));
+    const seen = new Set<number>();
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const open = dueFor(id);
+      if (!(open > 0.004) || !(left > 0.004)) {
+        takes.set(id, 0);
+        continue;
+      }
+      const take = roundCents(Math.min(open, left));
+      takes.set(id, take);
+      left = roundCents(Math.max(0, left - take));
+    }
+    return takes;
   }
 
   function togglePayInvoice(invoiceId: number, on: boolean) {
@@ -819,20 +1213,23 @@ export function PracticeProjectFilePage() {
       return;
     }
     if (payInvoiceIds.includes(invoiceId)) return;
-    const amt = invoicePayAmount(invoiceId);
+    if (dueFor(invoiceId) <= 0.004) return;
     const received = parseMoneyInput(payAmount);
-    const allocated = payInvoiceIds.reduce((sum, id) => sum + invoicePayAmount(id), 0);
-    const remaining = roundCents(received - allocated);
-    if (amt > remaining + 0.005) return;
+    if (received > 0) {
+      const allocated = roundCents(
+        [...takesFor(payInvoiceIds, received).values()].reduce((sum, n) => sum + n, 0)
+      );
+      if (roundCents(received - allocated) <= 0.004) return;
+    }
     setPayInvoiceIds([...payInvoiceIds, invoiceId]);
   }
 
   function selectUnpaidInvoices() {
-    const unpaid = projectInvoices.filter((d) => d.status !== "paid" && d.status !== "void");
+    const unpaid = projectInvoices.filter((d) => d.status !== "void" && dueFor(d.id) > 0.004);
     const received = parseMoneyInput(payAmount);
     if (!(received > 0)) {
       const ids = unpaid.map((d) => d.id);
-      const sum = roundCents(unpaid.reduce((s, d) => s + (Number(d.amount) || 0), 0));
+      const sum = roundCents(unpaid.reduce((s, d) => s + dueFor(d.id), 0));
       setPayInvoiceIds(ids);
       if (sum > 0) setPayAmount(String(sum));
       return;
@@ -840,11 +1237,11 @@ export function PracticeProjectFilePage() {
     const next: number[] = [];
     let left = received;
     for (const inv of unpaid) {
-      const amt = Number(inv.amount) || 0;
-      if (amt > 0 && amt <= left + 0.005) {
-        next.push(inv.id);
-        left = roundCents(left - amt);
-      }
+      if (left <= 0.004) break;
+      const open = dueFor(inv.id);
+      if (open <= 0.004) continue;
+      next.push(inv.id);
+      left = roundCents(left - Math.min(open, left));
     }
     setPayInvoiceIds(next);
   }
@@ -910,6 +1307,7 @@ export function PracticeProjectFilePage() {
           ...payload,
           body: payload.body || undefined,
         });
+        rememberTrailDate(payDate || todayIso());
       }
       setPayAmount("");
       setPayNote("");
@@ -947,10 +1345,11 @@ export function PracticeProjectFilePage() {
           occurred_on: meetDate || todayIso(),
           occurred_time: meetTime || undefined,
         });
+        rememberTrailDate(meetDate || todayIso());
       }
       setMeetTitle("");
       setMeetBody("");
-      setMeetDate(todayIso());
+      setMeetDate(defaultTrailDate());
       setMeetTime(nowTime());
       closeAdd();
       await load();
@@ -992,6 +1391,7 @@ export function PracticeProjectFilePage() {
         wageLinesComplete(wageAdditions) &&
         wageNet > 0 &&
         (isDayWage ? daysWorked > 0 && shownRate > 0 : parseMoneyInput(wageAmount) > 0);
+  const wageCanSaveWithRefund = wageCanSave && (!wageRefund || Boolean(wageRefundStaffId));
   const wageDateLabel =
     wagePeriod === "day"
       ? "Date"
@@ -1004,6 +1404,10 @@ export function PracticeProjectFilePage() {
   async function addWage() {
     if (!project || !wageStaffId) {
       setError("Pick a staff member");
+      return;
+    }
+    if (wageRefund && !wageRefundStaffId) {
+      setError("Pick who this wage is refunded to");
       return;
     }
     if (wageAbsent) {
@@ -1072,6 +1476,8 @@ export function PracticeProjectFilePage() {
             notes: wageNote.trim() || null,
             deductions: [] as { description: string; amount: number }[],
             additions: [] as { description: string; amount: number }[],
+            is_refund: wageRefund,
+            refund_staff_id: wageRefund ? Number(wageRefundStaffId) : null,
           }
         : wageOverride
         ? {
@@ -1085,6 +1491,8 @@ export function PracticeProjectFilePage() {
             notes: wageNote.trim() || null,
             deductions: [] as { description: string; amount: number }[],
             additions: [] as { description: string; amount: number }[],
+            is_refund: wageRefund,
+            refund_staff_id: wageRefund ? Number(wageRefundStaffId) : null,
           }
         : {
             staff_id: Number(wageStaffId),
@@ -1102,6 +1510,8 @@ export function PracticeProjectFilePage() {
               amount: parseMoneyInput(row.amount),
             })),
             ...(isDayWage ? { days: daysWorked } : { amount: parseMoneyInput(wageAmount) }),
+            is_refund: wageRefund,
+            refund_staff_id: wageRefund ? Number(wageRefundStaffId) : null,
           };
       if (editingEntry) {
         if (!editingEntry.wage_id) {
@@ -1114,6 +1524,7 @@ export function PracticeProjectFilePage() {
           project_id: project.id,
           ...payload,
         });
+        rememberTrailDate(wageDate || todayIso());
       }
       setWageStaffId("");
       setWageAmount("");
@@ -1126,8 +1537,10 @@ export function PracticeProjectFilePage() {
       setWageOverride(false);
       setWageAbsent(false);
       setWageReason("");
+      setWageRefund(false);
+      setWageRefundStaffId("");
       setWageLedgerId(defaultWageLedgerId());
-      setWageDate(todayIso());
+      setWageDate(defaultTrailDate());
       closeAdd();
       await load();
     } catch (e: unknown) {
@@ -1189,17 +1602,24 @@ export function PracticeProjectFilePage() {
         amount,
         occurred_on: travelDate || todayIso(),
         notes: travelNote.trim() || null,
+        is_refund: travelRefund,
       };
-      if (editingEntry?.travel_id) {
+      if (editingEntry) {
+        if (!editingEntry.travel_id) {
+          setError("This traveling line cannot be edited");
+          return;
+        }
         await practiceApi.travels.update(editingEntry.travel_id, payload);
       } else {
         await practiceApi.travels.create(payload);
+        rememberTrailDate(travelDate || todayIso());
       }
       setTravelStaffId("");
       setTravelKm("");
       setTravelPrice("");
       setTravelAmount("");
       setTravelNote("");
+      setTravelRefund(false);
       closeAdd();
       await load();
     } catch (e: unknown) {
@@ -1228,6 +1648,53 @@ export function PracticeProjectFilePage() {
     else if (addType === "quote" || addType === "invoice" || addType === "rfq") startNewDocument(addType);
   };
 
+  function trailIsRefund(entry: PracticeEntry): boolean {
+    if (entry.entry_type === "expense") {
+      return Boolean(projectExpenses.find((row) => row.id === entry.expense_id)?.is_refund);
+    }
+    if (entry.entry_type === "wage") {
+      return Boolean(projectWages.find((row) => row.id === entry.wage_id)?.is_refund);
+    }
+    if (entry.entry_type === "travel") {
+      return Boolean(projectTravels.find((row) => row.id === entry.travel_id)?.is_refund);
+    }
+    return false;
+  }
+
+  function trailRefundPaid(entry: PracticeEntry): { on: string | null } | null {
+    const row =
+      entry.entry_type === "expense"
+        ? projectExpenses.find((item) => item.id === entry.expense_id)
+        : entry.entry_type === "wage"
+          ? projectWages.find((item) => item.id === entry.wage_id)
+          : entry.entry_type === "travel"
+            ? projectTravels.find((item) => item.id === entry.travel_id)
+            : undefined;
+    if (!row?.is_refund || !row.refund_paid) return null;
+    return { on: row.refund_paid_on || null };
+  }
+
+  async function saveRefundPaid(line: RefundLine, paid: boolean, paidOn: string | null) {
+    const when = paid ? paidOn || todayIso() : null;
+    setRefundSavingKey(line.key);
+    setRefundDraftOn((prev) => ({ ...prev, [line.key]: when || "" }));
+    try {
+      setError(null);
+      const body = { refund_paid: paid, refund_paid_on: when };
+      if (line.source === "expense") await practiceApi.expenses.update(line.id, body);
+      else if (line.source === "wage") await practiceApi.wages.update(line.id, body);
+      else await practiceApi.travels.update(line.id, body);
+      await load();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not update this refund");
+    } finally {
+      setRefundSavingKey(null);
+    }
+  }
+
+  const projectRefundLines = collectProjectRefunds(projectExpenses, projectWages, projectTravels);
+  const projectRefundColumns = refundColumns(projectRefundLines);
+
   if (!validId) {
     return (
       <div className="space-y-4">
@@ -1244,10 +1711,10 @@ export function PracticeProjectFilePage() {
   }
 
   const payReceived = parseMoneyInput(payAmount);
-  const payAllocated = roundCents(
-    payInvoiceIds.reduce((sum, invoiceId) => sum + invoicePayAmount(invoiceId), 0)
-  );
-  const payRemaining = roundCents(payReceived - payAllocated);
+  const payTakes = takesFor(payInvoiceIds, payReceived);
+  const payAllocated = roundCents([...payTakes.values()].reduce((sum, n) => sum + n, 0));
+  const payRemaining = Math.max(0, roundCents(payReceived - payAllocated));
+  const payHelp = paymentAllocationHelp(payReceived, payRemaining, payInvoiceIds, payTakes, dueFor);
 
   return (
     <div className="space-y-6">
@@ -1292,6 +1759,9 @@ export function PracticeProjectFilePage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => setRefundsOpen(true)}>
+              Refunds
+            </Button>
             <Link href={`/practice/file/statement?id=${project.id}`}>
               <Button type="button" variant="outline">
                 <ScrollText className="mr-1 h-4 w-4" />
@@ -1563,6 +2033,27 @@ export function PracticeProjectFilePage() {
                   <CardContent className="space-y-1.5 py-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
+                        {trailIsRefund(entry) && (
+                          <Badge
+                            variant="outline"
+                            className="font-bold tracking-wide border-[hsl(var(--neon-magenta)/0.55)] bg-[hsl(var(--neon-magenta)/0.16)] text-[hsl(var(--neon-magenta))]"
+                          >
+                            RF
+                          </Badge>
+                        )}
+                        {(() => {
+                          const paid = trailRefundPaid(entry);
+                          if (!paid) return null;
+                          return (
+                            <Badge
+                              variant="success"
+                              className="font-bold"
+                              title={paid.on ? `Paid on ${prettyDate(paid.on)}` : "Refund paid"}
+                            >
+                              Paid
+                            </Badge>
+                          );
+                        })()}
                         <Badge variant="outline" className={ENTRY_TILE[entry.entry_type]}>
                           {entry.entry_type === "wage"
                             ? projectWages.find((w) => w.id === entry.wage_id)?.kind === "commission"
@@ -1573,10 +2064,36 @@ export function PracticeProjectFilePage() {
                             : ENTRY_LABEL[entry.entry_type]}
                         </Badge>
                         {entry.entry_type === "invoice" &&
-                          projectInvoices.find((d) => d.id === entry.document_id)?.status === "paid" && (
-                            <Badge variant="danger">{documentStatusLabel("paid")}</Badge>
-                          )}
+                          entry.document_id &&
+                          (() => {
+                            const inv = projectInvoices.find((d) => d.id === entry.document_id);
+                            if (!inv || inv.status === "void") return null;
+                            const open = dueFor(inv.id);
+                            if (open <= 0.004) {
+                              return <Badge variant="danger">{documentStatusLabel("paid")}</Badge>;
+                            }
+                            const credited =
+                              invoiceCredits(projectInvoices, entries, paymentSkipId()).get(inv.id) || 0;
+                            if (credited <= 0.004) return null;
+                            return (
+                              <Badge variant="outline" title={`${formatMoney(credited)} received`}>
+                                {formatMoney(open)} due
+                              </Badge>
+                            );
+                          })()}
                         <span className="text-sm font-medium">{entry.title}</span>
+                        {(() => {
+                          if (entry.entry_type !== "expense") return null;
+                          const qty = expenseQuantityLabel(
+                            projectExpenses.find((row) => row.id === entry.expense_id)?.quantity
+                          );
+                          if (!qty) return null;
+                          return (
+                            <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+                              {qty}
+                            </span>
+                          );
+                        })()}
                         {trailLedgerName(entry) ? (
                           <span className="rounded-md border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
                             {trailLedgerName(entry)}
@@ -1598,7 +2115,7 @@ export function PracticeProjectFilePage() {
                     </div>
                     {entry.entry_type === "invoice" &&
                       entry.document_id &&
-                      projectInvoices.find((d) => d.id === entry.document_id)?.status !== "paid" && (
+                      dueFor(entry.document_id) > 0.004 && (
                         <div>
                           <Button
                             type="button"
@@ -1616,31 +2133,88 @@ export function PracticeProjectFilePage() {
                     {entry.body && (
                       <p className="whitespace-pre-wrap text-sm text-muted-foreground">{entry.body}</p>
                     )}
+                    {entry.entry_type === "expense" && entry.expense_id ? (
+                      <div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            duplicateExpense(entry);
+                          }}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          Duplicate
+                        </Button>
+                      </div>
+                    ) : null}
                     {entry.entry_type === "expense" &&
                       (() => {
                         const ex = projectExpenses.find((row) => row.id === entry.expense_id);
-                        if (!ex?.supplier_id) return null;
+                        if (!ex?.supplier_id && !(ex?.is_refund && ex.staff_id)) return null;
                         return (
-                          <Link
-                            href={supplierFileHref(ex.supplier_id)}
-                            className="inline-block text-[11px] text-[hsl(var(--neon-violet))] underline-offset-2 hover:underline"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {ex.supplier_name || ex.vendor_name || "Supplier"} statement
-                          </Link>
+                          <div className="flex flex-wrap gap-3">
+                            {ex?.supplier_id ? (
+                              <Link
+                                href={supplierFileHref(ex.supplier_id)}
+                                className="inline-block text-[11px] text-[hsl(var(--neon-violet))] underline-offset-2 hover:underline"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {ex.supplier_name || ex.vendor_name || "Supplier"} statement
+                              </Link>
+                            ) : null}
+                            {ex?.is_refund && ex.staff_id ? (
+                              <Link
+                                href={staffFileHref(ex.staff_id)}
+                                className="inline-block text-[11px] text-[hsl(var(--neon-magenta))] underline-offset-2 hover:underline"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {ex.staff_name || "Staff"} refund
+                              </Link>
+                            ) : null}
+                          </div>
                         );
                       })()}
                     {entry.entry_type === "wage" &&
                       (() => {
                         const w = projectWages.find((row) => row.id === entry.wage_id);
                         if (!w?.staff_id) return null;
+                        const refundSomeoneElse = Boolean(
+                          w.is_refund && w.refund_staff_id && w.refund_staff_id !== w.staff_id
+                        );
+                        return (
+                          <div className="flex flex-wrap gap-3">
+                            <Link
+                              href={staffFileHref(w.staff_id)}
+                              className="inline-block text-[11px] text-[hsl(var(--neon-cyan))] underline-offset-2 hover:underline"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {w.staff_name || "Staff"} statement
+                            </Link>
+                            {refundSomeoneElse ? (
+                              <Link
+                                href={staffFileHref(w.refund_staff_id!)}
+                                className="inline-block text-[11px] text-[hsl(var(--neon-magenta))] underline-offset-2 hover:underline"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {w.refund_staff_name || "Staff"} refund
+                              </Link>
+                            ) : null}
+                          </div>
+                        );
+                      })()}
+                    {entry.entry_type === "travel" &&
+                      (() => {
+                        const t = projectTravels.find((row) => row.id === entry.travel_id);
+                        if (!t?.is_refund || !t.staff_id) return null;
                         return (
                           <Link
-                            href={staffFileHref(w.staff_id)}
-                            className="inline-block text-[11px] text-[hsl(var(--neon-cyan))] underline-offset-2 hover:underline"
+                            href={staffFileHref(t.staff_id)}
+                            className="inline-block text-[11px] text-[hsl(var(--neon-magenta))] underline-offset-2 hover:underline"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            {w.staff_name || "Staff"} statement
+                            {t.staff_name || "Staff"} refund
                           </Link>
                         );
                       })()}
@@ -1662,15 +2236,23 @@ export function PracticeProjectFilePage() {
       <Modal
         open={addOpen}
         onClose={closeAdd}
-        title={editingEntry ? "Correct this trail line" : "Add to this file"}
+        title={
+          editingEntry
+            ? "Correct this trail line"
+            : copyingExpense
+              ? "Duplicate this expense"
+              : "Add to this file"
+        }
         description={
           editingEntry
             ? "Correct what was recorded, or remove it from the trail and add it again. Ctrl+Enter saves."
-            : "Notes, meeting, quote, invoice, RFQ, expense, or a received payment. Ctrl+Enter saves."
+            : copyingExpense
+              ? "Same expense, dated the next day. Change the date or quantity, then add it."
+              : "Notes, meeting, quote, invoice, RFQ, expense, or a received payment. Ctrl+Enter saves."
         }
       >
         <div className="space-y-4">
-          {!editingEntry && (
+          {!editingEntry && !copyingExpense && (
           <div className="flex flex-wrap gap-2">
             {addTypes
               .filter((opt) => opt.show)
@@ -1706,7 +2288,7 @@ export function PracticeProjectFilePage() {
                   ref={trailDateRef}
                   type="date"
                   value={noteDate}
-                  onChange={(e) => setNoteDate(e.target.value)}
+                  onChange={(e) => applyTrailDate(e.target.value, setNoteDate)}
                 />
               </div>
               <div className="space-y-1.5">
@@ -1734,15 +2316,39 @@ export function PracticeProjectFilePage() {
 
           {addType === "expense" && (
             <div className="space-y-3">
+              <RefundTick
+                checked={expenseRefund}
+                onChange={setExpenseRefund}
+                hint="Date first, then Refund who. The amount stays an expense and is owed back to that person."
+              />
               <div className="space-y-1.5">
                 <Label>Date incurred</Label>
                 <Input
                   ref={trailDateRef}
                   type="date"
                   value={expenseDate}
-                  onChange={(e) => setExpenseDate(e.target.value)}
+                  onChange={(e) => applyTrailDate(e.target.value, setExpenseDate)}
                 />
               </div>
+              {expenseRefund && (
+                <div className="space-y-1.5">
+                  <Label>Refund who?</Label>
+                  <TypeaheadSelect
+                    options={staffList.map((s) => ({
+                      id: String(s.id),
+                      label: s.name,
+                      hint: [s.known_as && s.known_as !== s.name ? s.known_as : null, s.job_title]
+                        .filter(Boolean)
+                        .join(" · ") || undefined,
+                    }))}
+                    value={expenseStaffId}
+                    onChange={setExpenseStaffId}
+                    placeholder="Type who is owed this refund…"
+                    emptyMessage="No staff match. Add them in the Staff library first."
+                    aria-label="Refund who"
+                  />
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label>What was spent</Label>
                 <Input
@@ -1823,16 +2429,37 @@ export function PracticeProjectFilePage() {
                   Typing filters the list. Use Add vendor if they are not in the Suppliers library yet.
                 </p>
               </div>
-              <div className="space-y-1.5">
-                <Label>Amount</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={expenseAmount}
-                  onChange={(e) => setExpenseAmount(e.target.value)}
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>Quantity</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={expenseQty}
+                    onChange={(e) => setExpenseQty(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Amount each</Label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={expenseAmount}
+                    onChange={(e) => setExpenseAmount(e.target.value)}
+                  />
+                </div>
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                How many of the same charge, such as tollgates for the day. The ledger books the line total.
+              </p>
+              {parseMoneyInput(expenseQty) > 0 && parseMoneyInput(expenseQty) !== 1 && expenseAmount ? (
+                <p className="text-xs font-medium tabular-nums">
+                  Line total{" "}
+                  {formatMoney(roundCents(parseMoneyInput(expenseQty) * parseMoneyInput(expenseAmount)))}
+                </p>
+              ) : null}
               <div className="space-y-1.5">
                 <Label>Expense ledger</Label>
                 <div className="flex flex-wrap items-start gap-2">
@@ -1896,25 +2523,49 @@ export function PracticeProjectFilePage() {
               <p className="text-xs text-muted-foreground">
                 Work Flow ledgers. Use Add ledger if the account is not in the list yet.
               </p>
-              <Button
-                type="button"
-                onClick={() => void addExpense()}
-                disabled={saving || !expenseDesc.trim() || !expenseAmount || !expenseLedgerId}
-              >
-                {editingEntry ? "Save expense" : "Add expense"}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  onClick={() => void addExpense()}
+                  disabled={
+                    saving ||
+                    !expenseDesc.trim() ||
+                    !expenseAmount ||
+                    !expenseLedgerId ||
+                    !(parseMoneyInput(expenseQty) > 0) ||
+                    (expenseRefund && !expenseStaffId)
+                  }
+                >
+                  {editingEntry ? "Save expense" : copyingExpense ? "Add this copy" : "Add expense"}
+                </Button>
+                {editingEntry?.entry_type === "expense" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={saving}
+                    onClick={() => duplicateExpense(editingEntry)}
+                  >
+                    Duplicate
+                  </Button>
+                )}
+              </div>
             </div>
           )}
 
           {addType === "wage" && (
             <div className="space-y-3">
+              <RefundTick
+                checked={wageRefund}
+                onChange={setWageRefund}
+                hint="The wage stays on Staff member. Refund who is the person owed the money back."
+              />
               <div className="space-y-1.5">
                 <Label>{wageAbsent ? "First day absent" : wageOverride ? "Date" : wageDateLabel}</Label>
                 <Input
                   ref={trailDateRef}
                   type="date"
                   value={wageDate}
-                  onChange={(e) => setWageDate(e.target.value)}
+                  onChange={(e) => applyTrailDate(e.target.value, setWageDate)}
                 />
               </div>
               <div className="space-y-1.5">
@@ -1956,6 +2607,28 @@ export function PracticeProjectFilePage() {
                   aria-label="Staff member"
                 />
               </div>
+              {wageRefund && (
+                <div className="space-y-1.5">
+                  <Label>Refund who?</Label>
+                  <TypeaheadSelect
+                    options={staffList.map((s) => ({
+                      id: String(s.id),
+                      label: s.name,
+                      hint: [s.known_as && s.known_as !== s.name ? s.known_as : null, s.job_title]
+                        .filter(Boolean)
+                        .join(" · ") || undefined,
+                    }))}
+                    value={wageRefundStaffId}
+                    onChange={setWageRefundStaffId}
+                    placeholder="Type who is owed this refund…"
+                    emptyMessage="No staff match. Add them in the Staff library first."
+                    aria-label="Refund who"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    The wage still belongs to the staff member above. This person is who the refund is owed to.
+                  </p>
+                </div>
+              )}
               {wageStaffId && (
                 <>
                   <div className="space-y-1.5">
@@ -2182,7 +2855,7 @@ export function PracticeProjectFilePage() {
                   <Button
                     type="button"
                     onClick={() => void addWage()}
-                    disabled={saving || !wageCanSave}
+                    disabled={saving || !wageCanSaveWithRefund}
                   >
                     {editingEntry
                       ? wageAbsent
@@ -2295,17 +2968,22 @@ export function PracticeProjectFilePage() {
 
           {addType === "travel" && (
             <div className="space-y-3">
+              <RefundTick
+                checked={travelRefund}
+                onChange={setTravelRefund}
+                hint="Date first. With Refund ticked, Refund who is the person owed the money back."
+              />
               <div className="space-y-1.5">
                 <Label>Date</Label>
                 <Input
                   ref={trailDateRef}
                   type="date"
                   value={travelDate}
-                  onChange={(e) => setTravelDate(e.target.value)}
+                  onChange={(e) => applyTrailDate(e.target.value, setTravelDate)}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Who travelled</Label>
+                <Label>{travelRefund ? "Refund who?" : "Who travelled"}</Label>
                 <TypeaheadSelect
                   options={staffList.map((s) => ({
                     id: String(s.id),
@@ -2314,9 +2992,9 @@ export function PracticeProjectFilePage() {
                   }))}
                   value={travelStaffId}
                   onChange={setTravelStaffId}
-                  placeholder="Type a staff name…"
+                  placeholder={travelRefund ? "Type who is owed this refund…" : "Type a staff name…"}
                   emptyMessage="No staff match"
-                  aria-label="Who travelled"
+                  aria-label={travelRefund ? "Refund who" : "Who travelled"}
                 />
               </div>
               <div className="space-y-1.5">
@@ -2392,7 +3070,7 @@ export function PracticeProjectFilePage() {
                     ref={trailDateRef}
                     type="date"
                     value={meetDate}
-                    onChange={(e) => setMeetDate(e.target.value)}
+                    onChange={(e) => applyTrailDate(e.target.value, setMeetDate)}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -2436,7 +3114,7 @@ export function PracticeProjectFilePage() {
                   ref={trailDateRef}
                   type="date"
                   value={payDate}
-                  onChange={(e) => setPayDate(e.target.value)}
+                  onChange={(e) => applyTrailDate(e.target.value, setPayDate)}
                 />
               </div>
               <div className="space-y-1.5">
@@ -2477,7 +3155,7 @@ export function PracticeProjectFilePage() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <Label>Allocate to invoices</Label>
-                  {projectInvoices.some((d) => d.status !== "paid" && d.status !== "void") && (
+                  {projectInvoices.some((d) => d.status !== "void" && dueFor(d.id) > 0.004) && (
                     <button
                       type="button"
                       className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
@@ -2493,31 +3171,48 @@ export function PracticeProjectFilePage() {
                   ) : (
                     projectInvoices.map((inv) => {
                       const selected = payInvoiceIds.includes(inv.id);
-                      const amt = Number(inv.amount) || 0;
-                      const fits = selected || amt <= payRemaining + 0.005;
+                      const open = dueFor(inv.id);
+                      const take = payTakes.get(inv.id) || 0;
+                      const invoiceTotal = Number(inv.amount) || 0;
+                      const settles = selected && open > 0.004 && take + 0.004 >= open;
+                      const part = selected && take > 0.004 && !settles;
+                      const canSelect =
+                        inv.status !== "void" &&
+                        (selected || (open > 0.004 && (payReceived <= 0 || payRemaining > 0.004)));
+                      const partlyPaid = open > 0.004 && open + 0.004 < invoiceTotal;
                       return (
                       <li key={inv.id}>
                         <label
                           className={cn(
                             "flex items-center gap-2 rounded-sm px-1 py-1 text-sm",
-                            fits ? "cursor-pointer hover:bg-accent/60" : "cursor-not-allowed opacity-50"
+                            canSelect ? "cursor-pointer hover:bg-accent/60" : "cursor-not-allowed opacity-50"
                           )}
                         >
                           <input
                             type="checkbox"
                             className="h-4 w-4 accent-[hsl(var(--neon-lime))]"
                             checked={selected}
-                            disabled={!fits}
+                            disabled={!canSelect}
                             onChange={(e) => togglePayInvoice(inv.id, e.target.checked)}
                           />
                           <span className="min-w-0 flex-1 truncate">
                             {inv.number}
                             {inv.title ? ` · ${inv.title}` : ""}
-                            {inv.status === "paid" ? " · Paid" : ""}
-                            {selected ? " · will be Paid" : ""}
+                            {open <= 0.004 && inv.status !== "void" ? " · Paid" : ""}
+                            {settles ? " · will be Paid" : ""}
+                            {part ? ` · part payment ${formatMoney(take)}` : ""}
                           </span>
-                          <span className="shrink-0 tabular-nums text-xs font-semibold">
-                            {formatMoney(inv.amount)}
+                          <span className="shrink-0 text-right tabular-nums text-xs font-semibold">
+                            {partlyPaid ? (
+                              <>
+                                {formatMoney(open)} due
+                                <span className="block font-normal text-muted-foreground">
+                                  {formatMoney(inv.amount)}
+                                </span>
+                              </>
+                            ) : (
+                              formatMoney(inv.amount)
+                            )}
                           </span>
                         </label>
                       </li>
@@ -2525,15 +3220,7 @@ export function PracticeProjectFilePage() {
                     })
                   )}
                 </ul>
-                <p className="text-[11px] text-muted-foreground">
-                  {payReceived <= 0
-                    ? "Enter the amount received, then tick invoices. Each allocated invoice is marked Paid."
-                    : payRemaining === 0 && payInvoiceIds.length > 0
-                      ? "Fully allocated — ticked invoices will be marked Paid."
-                      : payRemaining > 0
-                        ? `Tick an invoice that fits the remaining ${formatMoney(payRemaining)}.`
-                        : "Allocated more than received. Untick an invoice."}
-                </p>
+                <p className="text-[11px] text-muted-foreground">{payHelp}</p>
               </div>
               <div className="space-y-1.5">
                 <Label>Allocate to ledger (optional)</Label>
@@ -2592,6 +3279,107 @@ export function PracticeProjectFilePage() {
             </div>
           )}
         </div>
+      </Modal>
+
+      <Modal
+        open={refundsOpen}
+        onClose={() => setRefundsOpen(false)}
+        title="Refunds"
+        description="Each staff member's refunds on this project. Tick a line when it has been paid, and set the date it was paid."
+        className="max-w-5xl"
+      >
+        {projectRefundColumns.length > 0 && <CopiedRefundDateNote />}
+        {projectRefundColumns.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No refunds on this project yet. Tick Refund when you add an expense, wage, or traveling
+            line, then choose the staff member.
+          </p>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {projectRefundColumns.map((column) => {
+              const outstanding = column.lines
+                .filter((line) => !line.paid)
+                .reduce((sum, line) => sum + line.amount, 0);
+              const paidTotal = column.lines
+                .filter((line) => line.paid)
+                .reduce((sum, line) => sum + line.amount, 0);
+              return (
+                <section key={column.staffId} className="flex min-w-0 flex-col rounded-xl border border-border">
+                  <header className="border-b border-border px-3 py-2">
+                    <Link
+                      href={staffFileHref(column.staffId)}
+                      className="text-sm font-semibold underline-offset-2 hover:underline"
+                    >
+                      {column.staffName}
+                    </Link>
+                  </header>
+                  <ul className="flex-1 space-y-3 px-3 py-3">
+                    {column.lines.map((line) => {
+                      const paidOn = refundDraftOn[line.key] ?? line.paidOn ?? "";
+                      const busy = refundSavingKey === line.key;
+                      return (
+                        <li key={line.key} className="space-y-1.5">
+                          <div className="flex items-start gap-2">
+                            <input
+                              type="checkbox"
+                              className="mt-1 h-4 w-4 shrink-0 accent-[hsl(var(--neon-magenta))]"
+                              checked={line.paid}
+                              disabled={busy}
+                              aria-label={`Paid ${line.label}`}
+                              onChange={(e) => {
+                                void saveRefundPaid(line, e.target.checked, paidOn || null);
+                              }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <span
+                                  className={cn(
+                                    "text-sm font-medium",
+                                    line.paid && "text-muted-foreground line-through"
+                                  )}
+                                >
+                                  {line.label}
+                                </span>
+                                <span className="shrink-0 text-xs font-semibold tabular-nums">
+                                  {formatMoney(line.amount)}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-muted-foreground">
+                                {line.kindLabel}
+                                {line.occurredOn ? ` · ${prettyDate(line.occurredOn)}` : ""}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="pl-6">
+                            <RefundPaidDate
+                              value={paidOn}
+                              disabled={busy}
+                              label={`Paid on ${line.label}`}
+                              onChange={(next) => {
+                                setRefundDraftOn((prev) => ({ ...prev, [line.key]: next }));
+                                if (line.paid) void saveRefundPaid(line, true, next || null);
+                              }}
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <footer className="space-y-1 border-t border-border px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">Outstanding</span>
+                      <span className="font-semibold tabular-nums">{formatMoney(outstanding)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">Paid</span>
+                      <span className="font-semibold tabular-nums">{formatMoney(paidTotal)}</span>
+                    </div>
+                  </footer>
+                </section>
+              );
+            })}
+          </div>
+        )}
       </Modal>
     </div>
   );

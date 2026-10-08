@@ -1,4 +1,4 @@
-# Start LedgerFlow Next.js frontend only.
+# Start Flow Next.js frontend only.
 # Usage: .\scripts\start-frontend.ps1
 # Pass -Install to force npm install.
 
@@ -16,7 +16,7 @@ if ($Install -or -not (Test-Path "node_modules")) {
     npm install
 }
 
-$Host.UI.RawUI.WindowTitle = "LedgerFlow UI"
+$Host.UI.RawUI.WindowTitle = "Flow UI"
 # Reserved for this app — not Next's default 3000.
 if (-not $env:NEXT_PUBLIC_API_URL) { $env:NEXT_PUBLIC_API_URL = "http://127.0.0.1:8470/api" }
 Write-Host "Starting Next.js on http://localhost:3470 ..."

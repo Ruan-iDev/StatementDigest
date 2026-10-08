@@ -50,7 +50,7 @@ DB_PATH = DATA_DIR / "ledgerflow.db"
 
 
 class Settings(BaseSettings):
-    app_name: str = "LedgerFlow"
+    app_name: str = "Flow"
     debug: bool = True
     database_url: str = f"sqlite:///{DB_PATH.as_posix()}"
     # South Africa financial year typically starts March

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec for LedgerFlow API sidecar (desktop package).
+# PyInstaller spec for Flow API sidecar (desktop package).
 # Build from repo root or backend/: see scripts/build-desktop.ps1
 
 import sys

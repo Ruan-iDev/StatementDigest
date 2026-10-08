@@ -1036,7 +1036,7 @@ export default function MyProfilePage() {
           setResetTarget(null);
         }}
         title={resetTarget ? `Reset login — ${resetTarget.name}` : "Reset workspace login"}
-        description="You are already signed into LedgerFlow, so you can set a new workspace username and password without the old one. There is no email recovery."
+        description="You are already signed into Flow, so you can set a new workspace username and password without the old one. There is no email recovery."
       >
         <div className="space-y-3">
           <div className="space-y-1">

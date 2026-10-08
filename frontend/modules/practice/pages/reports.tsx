@@ -4,19 +4,24 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { currencySymbol } from "@/lib/currencies";
 import { cn, formatDate, formatMoney } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { PlMatrixView } from "@/components/pl-matrix-view";
 import {
   documentEditorHref,
   documentStatusLabel,
+  type WorkflowLedgerLine,
+  type WorkflowMonthLedgerRow,
+  type WorkflowMonthPL,
+  type WorkflowProjectLedgerRow,
+  type WorkflowProjectPL,
   type WorkflowReport,
   type WorkflowReportLine,
 } from "@/modules/practice/lib/types";
 
-type ReportView = "workflow" | "pl";
+type ReportView = "workflow" | "ledgers" | "pl" | "projects";
 
 function num(v: string | number | undefined | null): number {
   if (v == null || v === "") return 0;
@@ -100,22 +105,461 @@ function ReportTable({
   );
 }
 
+function LedgerLines({
+  rows,
+  currency,
+  empty,
+}: {
+  rows: WorkflowLedgerLine[];
+  currency: string;
+  empty: string;
+}) {
+  if (rows.length === 0) {
+    return <p className="text-sm text-muted-foreground">{empty}</p>;
+  }
+  const total = rows.reduce((sum, row) => sum + num(row.amount), 0);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[480px] text-sm">
+        <thead>
+          <tr className="border-b border-border/70 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+            <th className="py-2 pr-3 font-medium">Ledger</th>
+            <th className="py-2 pr-3 text-right font-medium">Entries</th>
+            <th className="py-2 text-right font-medium">Captured</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={`${row.type}-${row.ledger_id ?? row.name}`} className="border-b border-border/40 last:border-0">
+              <td className="py-2 pr-3">
+                <span className="font-medium">{row.name}</span>
+                {row.is_archived ? (
+                  <span className="ml-2 text-[11px] uppercase text-muted-foreground">Archived</span>
+                ) : null}
+              </td>
+              <td className="py-2 pr-3 text-right tabular-nums text-muted-foreground">{row.count}</td>
+              <td className="py-2 text-right font-semibold tabular-nums">
+                {formatMoney(row.amount, currency)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr className="border-t border-border">
+            <td className="py-2 pr-3 font-semibold">Total</td>
+            <td />
+            <td className="py-2 text-right font-semibold tabular-nums">{formatMoney(total, currency)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+function LedgerReport({
+  rows,
+  currency,
+  yearLabel,
+}: {
+  rows: WorkflowLedgerLine[];
+  currency: string;
+  yearLabel: string;
+}) {
+  const income = rows.filter((row) => row.type === "income");
+  const expenses = rows.filter((row) => row.type !== "income");
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          Work Flow ledgers for {yearLabel}. A ledger with nothing posted this year still shows as zero.
+        </p>
+        <Link href="/practice/configuration?panel=ledgers" className="text-sm underline-offset-2 hover:underline">
+          Manage ledgers
+        </Link>
+      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Income</CardTitle>
+          <CardDescription>Invoices, and payments posted to an income ledger.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <LedgerLines rows={income} currency={currency} empty="No income ledgers yet." />
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Expenses</CardTitle>
+          <CardDescription>Project expenses, wages, traveling, and expense-ledger payments.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <LedgerLines rows={expenses} currency={currency} empty="No expense ledgers yet." />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function MatrixAmount({
+  value,
+  currency,
+  strong,
+}: {
+  value: string | number | undefined;
+  currency: string;
+  strong?: boolean;
+}) {
+  const n = num(value);
+  if (n === 0) {
+    return <span className="block text-right text-muted-foreground/35">—</span>;
+  }
+  return (
+    <span
+      className={cn(
+        "block whitespace-nowrap text-right tabular-nums",
+        strong && "font-semibold",
+        n < 0 && "text-red-500"
+      )}
+    >
+      {formatMoney(n, currency)}
+    </span>
+  );
+}
+
+function ProjectProfitAndLoss({
+  matrix,
+  currency,
+  yearLabel,
+}: {
+  matrix?: WorkflowProjectPL;
+  currency: string;
+  yearLabel: string;
+}) {
+  const projects = matrix?.projects || [];
+  const income = matrix?.income_rows || [];
+  const expenses = matrix?.expense_rows || [];
+  const empty = projects.length === 0 || (income.length === 0 && expenses.length === 0);
+  const span = projects.length + 2;
+
+  function ledgerRows(rows: WorkflowProjectLedgerRow[], totals: string[] | undefined, total: string | undefined, label: string) {
+    return (
+      <>
+        {rows.map((row) => (
+          <tr key={`${row.ledger_type}-${row.ledger_id ?? row.ledger_name}`} className="border-b border-border/50">
+            <th className="sticky left-0 z-10 bg-card px-3 py-2 text-left font-medium">{row.ledger_name}</th>
+            {row.amounts.map((amount, index) => (
+              <td key={`${row.ledger_id ?? row.ledger_name}-${index}`} className="px-3 py-2">
+                <MatrixAmount value={amount} currency={currency} />
+              </td>
+            ))}
+            <td className="px-3 py-2">
+              <MatrixAmount value={row.total} currency={currency} strong />
+            </td>
+          </tr>
+        ))}
+        <tr className="border-b border-border/70 bg-muted/30">
+          <th className="sticky left-0 z-10 bg-muted/30 px-3 py-2 text-left font-semibold">{label}</th>
+          {(totals || []).map((amount, index) => (
+            <td key={`${label}-${index}`} className="px-3 py-2">
+              <MatrixAmount value={amount} currency={currency} strong />
+            </td>
+          ))}
+          <td className="px-3 py-2">
+            <MatrixAmount value={total} currency={currency} strong />
+          </td>
+        </tr>
+      </>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Work Flow ledgers for {yearLabel}, January to December, with a column for each project
+        that captured a value in that year.
+      </p>
+      {empty ? (
+        <p className="text-sm text-muted-foreground">
+          Nothing has been captured on a project for {yearLabel}.
+        </p>
+      ) : (
+        <Card>
+          <CardContent className="pt-4">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] border-separate border-spacing-0 text-sm [&_td]:border-b [&_th]:border-b [&_td]:border-border/50 [&_th]:border-border/50">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <th className="sticky left-0 z-20 min-w-[160px] bg-card px-3 py-2 font-medium">Ledger</th>
+                  {projects.map((project) => (
+                    <th key={project.project_id ?? "none"} className="min-w-[140px] px-3 py-2 text-right font-medium">
+                      {project.project_id != null ? (
+                        <Link
+                          href={`/practice/file?id=${project.project_id}`}
+                          className="underline-offset-2 hover:underline"
+                        >
+                          {project.name}
+                        </Link>
+                      ) : (
+                        project.name
+                      )}
+                    </th>
+                  ))}
+                  <th className="min-w-[140px] px-3 py-2 text-right font-medium">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th colSpan={span} className="bg-muted/40 px-3 py-2 text-left text-xs uppercase tracking-wide">
+                    Income
+                  </th>
+                </tr>
+                {ledgerRows(income, matrix?.income_totals, matrix?.total_income, "Total income")}
+                <tr>
+                  <th colSpan={span} className="bg-muted/40 px-3 py-2 text-left text-xs uppercase tracking-wide">
+                    Expenses
+                  </th>
+                </tr>
+                {ledgerRows(expenses, matrix?.expense_totals, matrix?.total_expenses, "Total expenses")}
+                <tr className="bg-[hsl(var(--neon-lime)/0.12)]">
+                  <th className="sticky left-0 z-10 bg-[hsl(var(--neon-lime)/0.12)] px-3 py-2 text-left font-semibold">
+                    Net
+                  </th>
+                  {(matrix?.net_totals || []).map((amount, index) => (
+                    <td key={`net-${index}`} className="px-3 py-2">
+                      <MatrixAmount value={amount} currency={currency} strong />
+                    </td>
+                  ))}
+                  <td className="px-3 py-2">
+                    <MatrixAmount value={matrix?.total_net} currency={currency} strong />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function formatPlNumber(value: string | number): string {
+  const n = num(value);
+  const abs = Math.abs(n).toLocaleString("en-ZA", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return n < 0 ? `(${abs})` : abs;
+}
+
+function PlAmount({
+  amount,
+  symbol,
+  bold,
+  showZero,
+}: {
+  amount: string | number | undefined;
+  symbol: string;
+  bold?: boolean;
+  showZero?: boolean;
+}) {
+  const n = num(amount);
+  const empty = !showZero && n === 0;
+  return (
+    <td className={cn("min-w-0 px-1 py-1.5 align-middle sm:px-1.5", bold && "font-semibold")}>
+      {empty ? (
+        <span className="block h-4" />
+      ) : (
+        <span
+          className={cn(
+            "flex w-full min-w-0 items-baseline justify-between gap-0.5 tabular-nums text-[10px] leading-snug sm:gap-1 sm:text-[11px] lg:text-xs",
+            bold && "font-semibold",
+            n < 0 && "text-red-500"
+          )}
+        >
+          <span className="shrink-0 text-muted-foreground/75">{symbol}</span>
+          <span className="min-w-0 truncate text-right">{formatPlNumber(n)}</span>
+        </span>
+      )}
+    </td>
+  );
+}
+
+function PlName({
+  children,
+  indent,
+  bold,
+  section,
+}: {
+  children: string;
+  indent?: boolean;
+  bold?: boolean;
+  section?: boolean;
+}) {
+  return (
+    <td
+      title={children}
+      className={cn(
+        "sticky left-0 z-20 max-w-[9rem] truncate bg-background px-2 py-1.5 text-left text-[11px] leading-snug sm:max-w-[11rem] sm:px-2.5 sm:text-xs",
+        indent && "pl-3 sm:pl-4",
+        bold && "font-semibold",
+        section && "bg-muted/30 font-bold uppercase tracking-wide text-[10px] text-muted-foreground sm:text-[11px]"
+      )}
+    >
+      {children}
+    </td>
+  );
+}
+
+function MonthSection({
+  title,
+  rows,
+  monthTotals,
+  sectionTotal,
+  monthCount,
+  symbol,
+}: {
+  title: string;
+  rows: WorkflowMonthLedgerRow[];
+  monthTotals: string[];
+  sectionTotal: string;
+  monthCount: number;
+  symbol: string;
+}) {
+  const blanks = monthCount + 1;
+  return (
+    <>
+      <tr className="border-t border-border/40">
+        <PlName section>{title}</PlName>
+        {Array.from({ length: blanks }).map((_, index) => (
+          <td key={index} className="bg-muted/15 px-1 py-1.5 sm:px-1.5" />
+        ))}
+      </tr>
+      {rows.length === 0 ? (
+        <tr>
+          <PlName indent>—</PlName>
+          {Array.from({ length: blanks }).map((_, index) => (
+            <td key={index} className="px-1 py-1.5 sm:px-1.5" />
+          ))}
+        </tr>
+      ) : (
+        rows.map((row) => (
+          <tr key={`${row.ledger_type}-${row.ledger_id ?? row.ledger_name}`} className="border-t border-border/15 hover:bg-muted/10">
+            <PlName indent>{row.ledger_name}</PlName>
+            {row.amounts.map((amount, index) => (
+              <PlAmount key={index} amount={amount} symbol={symbol} />
+            ))}
+            <PlAmount amount={row.total} symbol={symbol} bold />
+          </tr>
+        ))
+      )}
+      <tr className="bg-muted/10 font-bold [&>td]:border-t [&>td]:border-t-foreground/70 [&>td]:border-b-[3px] [&>td]:border-b-double [&>td]:border-b-foreground/80">
+        <PlName bold>{`Total ${title}`}</PlName>
+        {monthTotals.map((amount, index) => (
+          <PlAmount key={index} amount={amount} symbol={symbol} bold />
+        ))}
+        <PlAmount amount={sectionTotal} symbol={symbol} bold />
+      </tr>
+    </>
+  );
+}
+
+function ProfitAndLoss({
+  matrix,
+  currency,
+  yearLabel,
+}: {
+  matrix?: WorkflowMonthPL;
+  currency: string;
+  yearLabel: string;
+}) {
+  const months = matrix?.months || [];
+  const symbol = currencySymbol(currency) || currency;
+  const amountColPct = months.length ? `${(100 - 14) / (months.length + 1)}%` : "6%";
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Profit and loss for {yearLabel}, month by month, from the Work Flow ledgers that captured a
+        value. Bank-statement profit and loss stays in Ledger Flow.
+      </p>
+      <div className="w-full min-w-0 overflow-x-auto rounded-xl bg-card/30">
+        <table className="w-full min-w-[960px] table-fixed border-separate border-spacing-0">
+          <colgroup>
+            <col style={{ width: "14%" }} />
+            {months.map((month) => (
+              <col key={month.month} style={{ width: amountColPct }} />
+            ))}
+            <col style={{ width: amountColPct }} />
+          </colgroup>
+          <thead>
+            <tr className="border-b border-border/40">
+              <th className="sticky left-0 z-30 bg-background/95 px-2 py-1.5 text-left text-[10px] font-bold uppercase tracking-wide text-muted-foreground sm:px-2.5 sm:text-[11px]">
+                Ledger
+              </th>
+              {months.map((month) => (
+                <th
+                  key={month.month}
+                  title={month.label}
+                  className="px-1 py-1.5 text-center text-[10px] font-bold uppercase tracking-wide text-muted-foreground sm:px-1.5 sm:text-[11px]"
+                >
+                  {month.month_name}
+                </th>
+              ))}
+              <th className="px-1 py-1.5 text-center text-[10px] font-bold uppercase tracking-wide text-foreground sm:px-1.5 sm:text-[11px]">
+                Total
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <MonthSection
+              title="Income"
+              rows={matrix?.income_rows || []}
+              monthTotals={matrix?.month_income_totals || []}
+              sectionTotal={matrix?.total_income || "0"}
+              monthCount={months.length}
+              symbol={symbol}
+            />
+            <MonthSection
+              title="Expenses"
+              rows={matrix?.expense_rows || []}
+              monthTotals={matrix?.month_expense_totals || []}
+              sectionTotal={matrix?.total_expenses || "0"}
+              monthCount={months.length}
+              symbol={symbol}
+            />
+            <tr className="bg-muted/15 font-bold [&>td]:border-t [&>td]:border-t-foreground/70 [&>td]:border-b-[3px] [&>td]:border-b-double [&>td]:border-b-foreground/80">
+              <PlName bold section>
+                Net profit / (loss)
+              </PlName>
+              {(matrix?.month_net_totals || []).map((amount, index) => (
+                <PlAmount key={index} amount={amount} symbol={symbol} bold showZero />
+              ))}
+              <PlAmount amount={matrix?.net_result} symbol={symbol} bold showZero />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export function PracticeReportsPage() {
   const [data, setData] = useState<WorkflowReport | null>(null);
   const [fy, setFy] = useState<number | null>(null);
+  const [calendarYear, setCalendarYear] = useState<number | null>(null);
   const [view, setView] = useState<ReportView>("workflow");
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       setError(null);
-      const next = await practiceApi.reports(fy ?? undefined);
+      const next = await practiceApi.reports(fy ?? undefined, calendarYear ?? undefined);
       setData(next);
       if (fy == null) setFy(next.primary_fy_start_year);
+      if (calendarYear == null && next.calendar_year != null) setCalendarYear(next.calendar_year);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not load Work Flow reports");
     }
-  }, [fy]);
+  }, [fy, calendarYear]);
 
   useEffect(() => {
     void load();
@@ -124,6 +568,11 @@ export function PracticeReportsPage() {
   const years = useMemo(() => {
     if (!data) return [];
     return [...data.available_years].sort((a, b) => b.fy_start_year - a.fy_start_year);
+  }, [data]);
+
+  const calendarYears = useMemo(() => {
+    if (!data?.available_calendar_years) return [];
+    return [...data.available_calendar_years].sort((a, b) => a.year - b.year);
   }, [data]);
 
   const currency = data?.currency || "ZAR";
@@ -145,8 +594,10 @@ export function PracticeReportsPage() {
           <div>
             <h1 className="page-title">Work Flow reports</h1>
             <p className="page-subtitle max-w-2xl">
-              Quotes, invoices, payments, expenses and salaries, or the same Profit & Loss matrix
-              as Ledger Flow for the selected financial year.
+              Quotes, invoices, payments, expenses and salaries for the financial year. Ledgers
+              show what was captured on each Work Flow account. Profit and loss is the
+              month-by-month grid. By project uses a calendar year, January to December, with a
+              column for each project.
             </p>
           </div>
           <Button type="button" variant="outline" onClick={() => window.print()}>
@@ -160,31 +611,53 @@ export function PracticeReportsPage() {
       {data && (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
-            {years.map((y) => {
-              const active = y.fy_start_year === data.primary_fy_start_year;
-              return (
-                <button
-                  key={y.fy_start_year}
-                  type="button"
-                  onClick={() => setFy(y.fy_start_year)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-xs font-semibold transition-all",
-                    active
-                      ? "border-[hsl(var(--neon-lime))] bg-[hsl(var(--neon-lime)/0.18)] text-foreground"
-                      : "border-border/70 bg-muted/30 text-muted-foreground hover:border-border hover:text-foreground"
-                  )}
-                >
-                  {y.label}
-                  {y.is_current ? " · current" : ""}
-                </button>
-              );
-            })}
+            {view === "projects"
+              ? calendarYears.map((y) => {
+                  const active = y.year === data.calendar_year;
+                  return (
+                    <button
+                      key={y.year}
+                      type="button"
+                      onClick={() => setCalendarYear(y.year)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs font-semibold transition-all",
+                        active
+                          ? "border-[hsl(var(--neon-lime))] bg-[hsl(var(--neon-lime)/0.18)] text-foreground"
+                          : "border-border/70 bg-muted/30 text-muted-foreground hover:border-border hover:text-foreground"
+                      )}
+                    >
+                      {y.label}
+                      {y.is_current ? " · current" : ""}
+                    </button>
+                  );
+                })
+              : years.map((y) => {
+                  const active = y.fy_start_year === data.primary_fy_start_year;
+                  return (
+                    <button
+                      key={y.fy_start_year}
+                      type="button"
+                      onClick={() => setFy(y.fy_start_year)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs font-semibold transition-all",
+                        active
+                          ? "border-[hsl(var(--neon-lime))] bg-[hsl(var(--neon-lime)/0.18)] text-foreground"
+                          : "border-border/70 bg-muted/30 text-muted-foreground hover:border-border hover:text-foreground"
+                      )}
+                    >
+                      {y.label}
+                      {y.is_current ? " · current" : ""}
+                    </button>
+                  );
+                })}
           </div>
           <div className="flex flex-wrap gap-2">
             {(
               [
                 { id: "workflow" as const, label: "Workflow" },
+                { id: "ledgers" as const, label: "Ledgers" },
                 { id: "pl" as const, label: "Profit and Loss" },
+                { id: "projects" as const, label: "By project" },
               ] as const
             ).map((opt) => {
               const active = view === opt.id;
@@ -255,8 +728,24 @@ export function PracticeReportsPage() {
 
       {!data && !error && <p className="text-sm text-muted-foreground">Loading report…</p>}
 
-      {view === "pl" && (
-        <PlMatrixView fyStartYear={fy} hideYearPicker />
+      {data && view === "ledgers" && (
+        <LedgerReport
+          rows={data.ledgers || []}
+          currency={currency}
+          yearLabel={data.primary_label}
+        />
+      )}
+
+      {data && view === "pl" && (
+        <ProfitAndLoss matrix={data.month_pl} currency={currency} yearLabel={data.primary_label} />
+      )}
+
+      {data && view === "projects" && (
+        <ProjectProfitAndLoss
+          matrix={data.project_pl}
+          currency={currency}
+          yearLabel={data.calendar_label || `Year ${data.calendar_year ?? ""}`}
+        />
       )}
 
       {data && view === "workflow" && (

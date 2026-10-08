@@ -2,6 +2,18 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Welcome wordmark. Cormorant Garamond italic, SIL Open Font License (public/fonts/OFL.txt). */
+.flow-wordmark {
+  font-family: var(--font-flow), "Palatino Linotype", Palatino, Georgia, serif;
+  font-style: italic;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  background-image: linear-gradient(102deg, #b8f4ff 0%, #ffffff 36%, #efe7ff 62%, #ffc2ea 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 @layer base {
   /* Soft stone canvas — light enough to read, dim enough to sit with.
      Avoid near-white cards and 100% neon; those glare in daylight. */

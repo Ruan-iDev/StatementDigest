@@ -5,7 +5,7 @@
 ## Architecture
 
 ```
-LedgerFlow-*-Portable.exe   (Electron shell)
+Flow-*-Portable.exe   (Electron shell)
    ├── starts  ledgerflow-api.exe   → http://127.0.0.1:8470
    └── serves  static UI            → http://127.0.0.1:3470
 Data (SQLite + uploads) →  Documents\LedgerFlow\Data  (on the tester’s PC)
@@ -23,8 +23,8 @@ Tester does **not** need these.
 
 ## Version
 
-Edit root **`VERSION`** (currently `2.1.3`) before building. Footer + Settings + portable filename use that value.  
-Tester file: `desktop/dist/LedgerFlow-2.1.3-Portable.exe`  
+Edit root **`VERSION`** (currently `2.1.4`) before building. Footer + Settings + portable filename use that value.  
+Tester file: `desktop/dist/Flow-2.1.4-Portable.exe`  
 In-app updates: see [UPDATES.md](./UPDATES.md).
 
 ## One-command build
@@ -43,7 +43,7 @@ This will:
 2. Ensure backend venv + install **PyInstaller**
 3. Build API sidecar → `desktop/resources/api/ledgerflow-api/`
 4. Static-export the UI (`LEDGERFLOW_DESKTOP=1`, inject version + update URL) → `desktop/resources/ui/`
-5. Run **electron-builder** portable → `desktop/dist/LedgerFlow-<version>-Portable.exe`
+5. Run **electron-builder** portable → `desktop/dist/Flow-<version>-Portable.exe`
 
 ### Partial rebuilds
 
@@ -57,13 +57,13 @@ This will:
 
 | File | Where |
 |------|--------|
-| **LedgerFlow-1.0.0-Portable.exe** | `desktop/dist/` |
+| **Flow-1.0.0-Portable.exe** | `desktop/dist/` |
 
 Optional later: `npm run dist:nsis` in `desktop/` for a Setup installer.
 
 ## Tester instructions (short)
 
-1. Download `LedgerFlow-*-Portable.exe`
+1. Download `Flow-*-Portable.exe`
 2. Double-click (Windows may show SmartScreen — **More info → Run anyway** for unsigned builds)
 3. Wait a few seconds for the window
 4. Register or use Guest (guest does not keep data)

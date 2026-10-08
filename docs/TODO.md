@@ -1,6 +1,6 @@
 # TODO — living backlog
 
-**Last updated:** 2026-10-05 · **App version: 2.1.3** · portable EXE `LedgerFlow-2.1.3-Portable.exe`  
+**Last updated:** 2026-10-08 · **App version: 2.1.4** · portable EXE `Flow-2.1.4-Portable.exe`  
 **How to use:** Move items between sections as work finishes. Add new items from product conversations. After any session, update **Status snapshot**.  
 **Release notes:** [RELEASE_NOTES.md](./RELEASE_NOTES.md)
 
@@ -11,7 +11,7 @@
 | Area | Status |
 |------|--------|
 | Local app run (FE + BE) | Working on **UI :3470 / API :8470** (`run.py` default **no auto-reload** — set `LEDGERFLOW_RELOAD=1` for watch mode) |
-| Portable EXE | **v2.1.3** `LedgerFlow-2.1.3-Portable.exe` — includes v2.1.2 (never cut on its own) plus the costing slice |
+| Portable EXE | **v2.1.4** `Flow-2.1.4-Portable.exe` |
 | Work Flow · costing / print | **Shipped in v2.1.3** — Project Flow + Costing Sheet, wages/expense highlights, print preview (white paper), traveling, absences |
 | Soft grey + neon hub UI | Done |
 | Auth (login / guest / first-time setup) | Done v1.3 |
@@ -29,6 +29,42 @@
 | P&L / PDF letterhead | Partial — polish after real data |
 | Product docs in `docs/` | Living — refreshed 2026-09-16 |
 | **Cabinet Flow** (new module) | Production desk open 2026-10-02. Jobcard still coming soon — [CABINET_FLOW.md](./CABINET_FLOW.md) |
+| **Go Mobile/Online** | **Locked 2026-10-07. Not started.** Next big move — see the section below |
+
+---
+
+## Next big move — Go Mobile/Online
+
+Locked with the owner on 2026-10-07. Build this when the phone/cloud slice starts. Until then the app stays the local SQLite database on this PC. Discovery capture in the next-phase list below stays the current PC work. Go Mobile/Online is the named move after that.
+
+One private database per Flow login. The PC and the phone take turns on it. Several people do not edit the same books at once. Two SQLite files are not merged.
+
+### 1 — Settings → Database switch
+Page: `/settings/data`.
+- [ ] Switch with two positions: **A Local** and **B Cloud**. Local is the default.
+- [ ] **Local** keeps today's file at `Documents/LedgerFlow/Data`, plus backup and restore.
+- [ ] **Cloud** uses one Supabase project owned by Flow (Postgres). The user registers and signs in inside the app with email and a Flow password. The Supabase dashboard password is never typed into the phone or the PC.
+- [ ] The first cloud sign-in builds that account's tables. The PC can upload the local books once. The other device signs in with the same email and password and sees the same projects, expenses, wages, and statements.
+- [ ] Workspaces (profiles) stay separate inside the account, as they do on this PC.
+
+### 2 — One device, then 10 minutes of quiet logs it out
+- [ ] The cloud session listens to the signed-in device.
+- [ ] If no device is active, either the PC or the phone may sign in.
+- [ ] While one device is signed in, the other is told to wait.
+- [ ] A **Log off** control releases the lock immediately.
+- [ ] If the signed-in device has not been active for **10 minutes**, the app logs that user out on that device and releases the lock. Activity means the open app checking in. Closing it, or leaving it idle, starts the 10 minutes.
+- [ ] A phone that has gone flat is signed off by that same 10-minute rule, so the PC can enter without waiting on a dead device.
+
+### 3 — Free-tier usage on the Database page
+Shown when Cloud is selected, so the owner can budget the higher tier.
+- [ ] Show what is still free: database used against **500 MB**, files (statement PDFs and photos) used against **1 GB**, and transfer used against **5 GB** for the month.
+- [ ] When any allowance is nearly used, prompt to upgrade. Supabase Pro is about **$25 per month** per project and removes the free-plan pause.
+- [ ] Say on the page that a quiet free project can pause after about a week, and that Pro keeps it awake.
+- [ ] Figures are the Supabase free plan as published in October 2026. Re-check them on the Supabase pricing page before the slice ships.
+
+### Phone, after the switch works
+- [ ] The phone runs this same app, signed into the account. Android first, then iOS.
+- [ ] Local mode still keeps statements on the device. Cloud is the opt-in for that person's own account.
 
 ---
 
@@ -94,7 +130,7 @@ Work only on **`feature/practice-module`**. See [MODULES.md](./MODULES.md).
 - [ ] **HR wage-increase report** — pull dated rate history (start / increase / decrease) to PDF
 - [ ] Staff statement PDF (same preview window as supplier statements)
 - [ ] Attach files to a project
-- [x] Cut portable EXE **v2.1.3** (`LedgerFlow-2.1.3-Portable.exe`) — v2.1.2 plus this Work Flow slice
+- [x] Cut portable EXE **v2.1.3** (`Flow-2.1.3-Portable.exe`) — v2.1.2 plus this Work Flow slice
 - [x] Quote, invoice, and RFQ Back returns to the list, file, project, or report that opened the document
 - [ ] Merge to `Develop---EXE-Build` only when a slice is shippable
 
@@ -186,20 +222,16 @@ Full write-up: [CABINET_FLOW.md](./CABINET_FLOW.md). Plug-in rules: [MODULES.md]
 - [ ] Optional NSIS Setup installer; macOS / Linux later  
 - [ ] **Air / OTA updates** — re-enable Settings → App updates (`AppUpdatesCard`), host `latest.json` + channel URL, document publish flow (`docs/UPDATES.md`). UI is implemented but **hidden** until ready.  
 
-**B — Mobile application** — second target (after PC path is solid)  
+**B — Mobile application** — decided. The runtime is **Go Mobile/Online** above (cloud account, one device at a time).  
 - [ ] **Android APK** first (sideload / internal testing); not “any phone” until iOS too  
 - [ ] iOS = separate build (App Store / TestFlight) — **cannot** ship as `.apk`  
-- [ ] Decide mobile runtime (open decision):  
-  - full local processing on device (hard with current Python parsers), or  
-  - mobile UI + reduced local engine, or  
-  - companion mode (phone talks to PC app / private sync)  
-- [ ] Mobile UX pass: big taps, upload from files/camera, offline-friendly  
-- [ ] Same privacy rule: statements stay on device unless user opts into something else  
+- [ ] Mobile UX pass: big taps, upload from files/camera  
+- [ ] Local mode keeps statements on the device. Cloud is that person's own account.  
 
 ### Later / optional
 - [ ] **Cabinet Flow** module — brief in [CABINET_FLOW.md](./CABINET_FLOW.md) (2026-09-30); build only when a slice is named (see Next phase §5)
 - [ ] Standard Bank / Absa parsers (new modules only)
-- [ ] Real multi-user cloud accounts (not the primary “go live” path)
+- [ ] Several people editing one set of books at the same time (Go Mobile/Online is still one login, one device)
 - [ ] Local LLM assist for categorisation hints
 - [ ] Match uploaded file to existing bank profile automatically
 - [ ] **Image upload → PDF** — upload images and convert them to PDF for storage and documentation

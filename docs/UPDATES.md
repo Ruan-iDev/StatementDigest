@@ -1,28 +1,28 @@
 # App version & in-app updates
 
-> **Status (2026-09-23):** Current release **v2.1.3**. Footer version is live. **Settings → App updates is hidden** until the OTA/air-update channel is ready. Code remains in `frontend/components/app-updates-card.tsx`; re-enable from Settings when hosting is set up. Tracked in `docs/TODO.md`. Full changelog: [RELEASE_NOTES.md](./RELEASE_NOTES.md).
+> **Status (2026-10-08):** Current release **v2.1.4**. Footer version is live. **Settings → App updates is hidden** until the OTA/air-update channel is ready. Code remains in `frontend/components/app-updates-card.tsx`; re-enable from Settings when hosting is set up. Tracked in `docs/TODO.md`. Full changelog: [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 ## Version in the UI
 
 | Where | What |
 |-------|------|
-| **Footer (right)** | `v2.1.3` — always visible for tester feedback |
+| **Footer (right)** | `v2.1.4` — always visible for tester feedback |
 | **Settings → App updates** | Same version + **Check for updates** (hidden until OTA ready) |
-| **API `/api/health`** | `"version": "2.1.3"` (or `LEDGERFLOW_APP_VERSION`) |
+| **API `/api/health`** | `"version": "2.1.4"` (or `LEDGERFLOW_APP_VERSION`) |
 
-**Source of truth:** repo root file `VERSION` (one line, e.g. `2.1.3`).
+**Source of truth:** repo root file `VERSION` (one line, e.g. `2.1.4`).
 
 Bump it **before** every tester build:
 
 ```text
-VERSION          →  2.1.3
+VERSION          →  2.1.4
 ```
 
 `scripts/build-desktop.ps1` reads `VERSION` and injects:
 
 - `NEXT_PUBLIC_APP_VERSION` into the static UI  
 - `desktop/package.json` → Electron `app.getVersion()`  
-- Portable artifact name `LedgerFlow-<version>-Portable.exe`
+- Portable artifact name `Flow-<version>-Portable.exe`
 
 ## How “Check for updates” works
 
@@ -30,7 +30,7 @@ VERSION          →  2.1.3
 2. App fetches a public **manifest JSON** (HTTPS).
 3. Compares `manifest.version` to the installed footer version.
 4. If newer → **Download** saves the portable `.exe` to the user’s **Downloads** folder (desktop shell) and opens that folder.
-5. User **closes** LedgerFlow, runs the new file, deletes the old portable if they want.
+5. User **closes** Flow, runs the new file, deletes the old portable if they want.
 
 Data stays local (`Documents\LedgerFlow\Data`). Updates only replace the app package.
 
@@ -44,7 +44,7 @@ See `updates/latest.json.example`:
   "channel": "stable",
   "publishedAt": "2026-08-04T12:00:00Z",
   "releaseNotes": "What changed…",
-  "downloadUrl": "https://…/LedgerFlow-1.0.1-Portable.exe"
+  "downloadUrl": "https://…/Flow-1.0.1-Portable.exe"
 }
 ```
 
@@ -64,7 +64,7 @@ If unset, Settings still shows the card but explains that the channel is not con
 
 1. Bump `VERSION` (e.g. `1.0.0` → `1.0.1`).
 2. `npm run build:desktop` (with channel URL configured).
-3. Upload `desktop/dist/LedgerFlow-1.0.1-Portable.exe` to your host (Drive, S3, GitHub Releases, etc.).
+3. Upload `desktop/dist/Flow-1.0.1-Portable.exe` to your host (Drive, S3, GitHub Releases, etc.).
 4. Upload `latest.json` (version + public `downloadUrl` pointing at that file).  
    Host must allow browser/`fetch` CORS **or** be same-origin public raw (many CDNs are fine; some Drive links are not).
 

@@ -1,7 +1,36 @@
-# LedgerFlow release notes
+# Flow release notes
 
 **Source of truth for version:** repo root `VERSION`  
-**Portable artifact:** `desktop/dist/LedgerFlow-<version>-Portable.exe`
+**Portable artifact:** `desktop/dist/Flow-<version>-Portable.exe`
+
+---
+
+## v2.1.4 — 2026-10-08
+
+**Theme:** Work Flow capture, refunds, and reports in the portable EXE.
+
+**Work Flow · Paper trail**
+- Add remembers the last date chosen in this browser tab (notes, expenses, wages, traveling, meetings, payments)
+- Editing a line keeps that line's own date
+- Expenses can record a quantity
+
+**Work Flow · Refunds**
+- Refund on an expense, wage, or traveling line, with who is owed
+- Paid tick and paid-on date on the project and on staff
+- Copy and paste a paid date for the rest of the session
+
+**Work Flow · Invoices**
+- A receipt can be a part payment. The invoice stays open until linked receipts cover the total
+
+**Work Flow · Reports**
+- Month-by-month profit and loss for the financial year
+- Ledger totals for the year, including zero balances on active accounts
+- By project stays on the calendar year
+
+### Upgrade notes
+- Close `Flow-2.1.3-Portable.exe`, run `Flow-2.1.4-Portable.exe`
+- Dev: `npm run dev` (UI :3470 / API :8470)
+- Data path unchanged: `Documents\LedgerFlow\Data`
 
 ---
 
@@ -33,7 +62,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 - Back on a quote, invoice, or RFQ returns to the list, client file, supplier file, project, or report you opened it from
 
 ### Upgrade notes
-- Close `LedgerFlow-2.1.1-Portable.exe`, run `LedgerFlow-2.1.3-Portable.exe`
+- Close `Flow-2.1.1-Portable.exe`, run `Flow-2.1.3-Portable.exe`
 - Dev: `npm run dev` (UI :3470 / API :8470)
 - First launch of this build creates the traveling table if it is missing
 - Data path unchanged: `Documents\LedgerFlow\Data`
@@ -58,7 +87,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 - Sidebar tile + `/cabinet` coming-soon hub only (brief still to come)
 
 ### Upgrade notes
-- v2.1.2 was not cut as its own EXE. Testers move from `LedgerFlow-2.1.1-Portable.exe` to `LedgerFlow-2.1.3-Portable.exe`
+- v2.1.2 was not cut as its own EXE. Testers move from `Flow-2.1.1-Portable.exe` to `Flow-2.1.3-Portable.exe`
 - Dev: `npm run dev` (UI :3470 / API :8470)
 
 ---
@@ -75,7 +104,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 - Quote/invoice workspace zoom (Ctrl + / − / 0, persisted)
 
 ### Upgrade notes
-- Close `LedgerFlow-2.1.0-Portable.exe`, run `LedgerFlow-2.1.1-Portable.exe`
+- Close `Flow-2.1.0-Portable.exe`, run `Flow-2.1.1-Portable.exe`
 - RFQ numbering starts at `RFQ-001` per workspace
 
 ---
@@ -108,7 +137,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 
 ### Upgrade notes
 - Close any previous portable EXE and `npm run dev` (they share ports 3470 / 8470)
-- Run `LedgerFlow-2.1.0-Portable.exe`
+- Run `Flow-2.1.0-Portable.exe`
 - Data path unchanged: `Documents\LedgerFlow\Data`
 - First launch of this build adds `markup_percent` and `category` on products
 - Windows SmartScreen may warn (unsigned test build) — More info → Run anyway
@@ -141,7 +170,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 - Theme packs (Settings → Appearance)
 
 ### Upgrade notes
-- Close any previous portable EXE; run `LedgerFlow-2.0.0-Portable.exe`
+- Close any previous portable EXE; run `Flow-2.0.0-Portable.exe`
 - Data path unchanged: `Documents\LedgerFlow\Data`
 - First launch of this build creates Work Flow tables in the existing SQLite file
 - Windows SmartScreen may warn (unsigned test build) — More info → Run anyway
@@ -190,7 +219,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 - Orchestrator keeps the layout with more recovered lines; Gold Business rules stay locked
 
 ### Upgrade notes
-- Close previous portable EXE; run `LedgerFlow-1.4.0-Portable.exe`
+- Close previous portable EXE; run `Flow-1.4.0-Portable.exe`
 - Data path unchanged: `Documents\LedgerFlow\Data`
 - Existing workspaces and registered accounts continue as before; Guest now persists on this PC
 
@@ -211,7 +240,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 #### First-time & returning users
 - Multi-step **FirstTimeSetup** (welcome → personal → private/business → credentials)
 - Optional forced first-run flags for testers (`FORCE_FIRST_TIME_SETUP` / `FORCE_APP_GUIDE` — off for production)
-- **10-card** “How to use LedgerFlow” guide (once per PC unless forced)
+- **10-card** “How to use Flow” guide (once per PC unless forced)
 - Returning users: **Welcome back {name}** → Log in | Guest | Close
 - Simple login screen (username + password + Back) matching splash theme — no legacy register tabs on return
 
@@ -247,7 +276,7 @@ First portable build since **v2.1.1**. v2.1.2 (paid invoices, batch print, yello
 
 ### Upgrade notes
 - Data remains under `Documents\LedgerFlow\Data` (or custom path)
-- Bump is portable: close old EXE, run `LedgerFlow-1.3.0-Portable.exe`
+- Bump is portable: close old EXE, run `Flow-1.3.0-Portable.exe`
 - Finish the first-run guide once if you had force flags on during testing
 
 ---

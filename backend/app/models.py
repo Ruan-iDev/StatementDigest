@@ -1,4 +1,4 @@
-"""SQLAlchemy models for LedgerFlow.
+"""SQLAlchemy models for Flow.
 
 Future extension points:
 - Ledger.parent_id hierarchy for nested reports / tax mapping

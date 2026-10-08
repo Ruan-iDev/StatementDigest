@@ -1,4 +1,4 @@
-# Themes — how LedgerFlow looks, and how to add another pack
+# Themes — how Flow looks, and how to add another pack
 
 **Last updated:** 2026-08-17
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +17,7 @@ from app.deps import get_active_profile, get_active_profile_id
 from app.models import UserProfile
 from app.modules.practice.flags import get_or_create_settings, require_feature
 from app.modules.practice.ledgers import get_practice_ledger
+from app.modules.practice.refunds import assert_refund_staff, merge_refund, resolve_refund
 from app.modules.practice.templates import (
     bank_dict,
     get_or_create_template,
@@ -104,6 +106,32 @@ def _assert_document_party(
 
 def _money(value) -> Decimal:
     return quantize_money(to_decimal(value if value is not None else 0))
+
+
+def expense_amounts(quantity, unit_amount, amount) -> tuple[Decimal, Decimal, Decimal]:
+    """Quantity, price each, and the line total posted to the ledger."""
+    qty = quantize_money(to_decimal(quantity if quantity is not None else 1))
+    if qty <= 0:
+        raise HTTPException(400, "Quantity must be greater than zero")
+    if unit_amount is not None:
+        each = _money(unit_amount)
+        if each < 0:
+            raise HTTPException(400, "Amount cannot be negative")
+        return qty, each, _money(qty * each)
+    if amount is None:
+        raise HTTPException(400, "Expense needs an amount")
+    total = _money(amount)
+    if total < 0:
+        raise HTTPException(400, "Amount cannot be negative")
+    return qty, _money(total / qty), total
+
+
+def _quantity_label(quantity, unit_amount) -> str | None:
+    qty = quantize_money(to_decimal(quantity or 1))
+    if qty == 1:
+        return None
+    shown = str(int(qty)) if qty == qty.to_integral_value() else f"{qty:.2f}"
+    return f"× {shown} @ {_money(unit_amount):.2f} each"
 
 
 def _clean_notes_json(raw) -> list | None:
@@ -267,12 +295,15 @@ def _document_out(db: Session, row: PracticeDocument) -> DocumentOut:
         )
         for ln in (row.lines or [])
     ]
+    paid, balance = _paid_and_balance(db, row)
     return DocumentOut(
         id=row.id,
         kind=row.kind,
         number=row.number,
         title=row.title,
         amount=_money(row.amount),
+        amount_paid=paid,
+        balance=balance,
         issued_on=row.issued_on,
         due_on=row.due_on,
         party_id=row.party_id,
@@ -317,6 +348,8 @@ def _expense_out(db: Session, row: PracticeExpense) -> ExpenseOut:
     supplier_id = getattr(row, "supplier_id", None)
     supplier = db.get(PracticeParty, supplier_id) if supplier_id else None
     vendor = getattr(row, "vendor_name", None) or (supplier.name if supplier else None)
+    staff_id = getattr(row, "staff_id", None)
+    staff = db.get(PracticeStaff, staff_id) if staff_id else None
     return ExpenseOut(
         id=row.id,
         project_id=row.project_id,
@@ -328,9 +361,16 @@ def _expense_out(db: Session, row: PracticeExpense) -> ExpenseOut:
         description=row.description,
         vendor_name=vendor,
         amount=_money(row.amount),
+        quantity=quantize_money(getattr(row, "quantity", None) or 1),
+        unit_amount=_money(getattr(row, "unit_amount", None) if getattr(row, "unit_amount", None) is not None else row.amount),
         incurred_on=row.incurred_on,
         notes=row.notes,
         is_archived=row.is_archived,
+        is_refund=bool(getattr(row, "is_refund", False)),
+        staff_id=staff_id,
+        staff_name=staff.name if staff else None,
+        refund_paid=bool(getattr(row, "refund_paid", False)),
+        refund_paid_on=getattr(row, "refund_paid_on", None),
         created_at=row.created_at,
     )
 
@@ -340,8 +380,16 @@ def _clean_vendor(value: str | None) -> str | None:
     return raw or None
 
 
-def _expense_trail_body(vendor: str | None, notes: str | None) -> str | None:
-    bits = [p for p in (_clean_vendor(vendor), (notes or "").strip() or None) if p]
+def _expense_trail_body(vendor: str | None, notes: str | None, quantity=None, unit_amount=None) -> str | None:
+    bits = [
+        p
+        for p in (
+            _quantity_label(quantity, unit_amount) if quantity is not None else None,
+            _clean_vendor(vendor),
+            (notes or "").strip() or None,
+        )
+        if p
+    ]
     return " · ".join(bits) or None
 
 
@@ -357,7 +405,7 @@ def _sync_expense_trail(db: Session, profile_id: int, row: PracticeExpense) -> N
     if not trail:
         return
     trail.title = row.description
-    trail.body = _expense_trail_body(row.vendor_name, row.notes)
+    trail.body = _expense_trail_body(row.vendor_name, row.notes, row.quantity, row.unit_amount)
     trail.amount = row.amount
     trail.occurred_on = row.incurred_on
 
@@ -407,9 +455,17 @@ _PAY_METHOD_LABEL = {
 }
 
 
+_CREDIT_TOL = Decimal("0.004")
+
+
 def payment_invoice_ids(row: PracticeEntry) -> list[int]:
     ids: list[int] = []
     extra = getattr(row, "document_ids", None) or []
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except (TypeError, ValueError):
+            extra = []
     if isinstance(extra, list):
         for raw in extra:
             try:
@@ -423,48 +479,149 @@ def payment_invoice_ids(row: PracticeEntry) -> list[int]:
     return ids
 
 
-def sync_invoice_payment_status(db: Session, profile_id: int, invoice_id: int | None) -> None:
-    """Mark an invoice Paid when a payment is tied to it; clear Paid if none remain."""
-    if invoice_id is None:
-        return
-    invoice = (
+def allocate_invoice_credits(
+    invoice_amounts: dict[int, Decimal],
+    payments: list[tuple[Decimal, list[int]]],
+) -> dict[int, Decimal]:
+    """Credit receipts onto invoices in date order.
+
+    A receipt linked to one invoice credits its full amount there, even when
+    that is only a part payment or an overpayment. A receipt linked to several
+    invoices fills each outstanding balance in list order until the cash is used.
+    """
+    credits = {invoice_id: Decimal("0.00") for invoice_id in invoice_amounts}
+    for raw_amount, raw_ids in payments:
+        linked: list[int] = []
+        for invoice_id in raw_ids:
+            if invoice_id in invoice_amounts and invoice_id not in linked:
+                linked.append(invoice_id)
+        if not linked:
+            continue
+        cash = _money(raw_amount)
+        if cash <= 0:
+            continue
+        if len(linked) == 1:
+            invoice_id = linked[0]
+            credits[invoice_id] = _money(credits[invoice_id] + cash)
+            continue
+        for invoice_id in linked:
+            if cash <= 0:
+                break
+            outstanding = _money(invoice_amounts[invoice_id] - credits[invoice_id])
+            if outstanding <= 0:
+                continue
+            take = outstanding if outstanding <= cash else cash
+            credits[invoice_id] = _money(credits[invoice_id] + take)
+            cash = _money(cash - take)
+    return credits
+
+
+def invoice_is_settled(due: Decimal, paid: Decimal) -> bool:
+    """Paid in full. A zero receipt does not settle a zero invoice."""
+    return _money(paid) > 0 and _money(paid) + _CREDIT_TOL >= _money(due)
+
+
+def invoice_credit_map(db: Session, profile_id: int, *, refresh: bool = False) -> dict[int, Decimal]:
+    key = ("invoice_credits", profile_id)
+    if not refresh and key in db.info:
+        return db.info[key]
+    invoices = (
         db.query(PracticeDocument)
         .filter(
-            PracticeDocument.id == invoice_id,
             PracticeDocument.user_profile_id == profile_id,
             PracticeDocument.kind == DocumentKind.INVOICE.value,
         )
-        .first()
+        .all()
     )
-    if not invoice or invoice.status == DocumentStatus.VOID.value:
-        return
-    remaining = 0
+    amounts = {
+        row.id: _money(row.amount)
+        for row in invoices
+        if row.status != DocumentStatus.VOID.value
+    }
     payments = (
         db.query(PracticeEntry)
         .filter(
             PracticeEntry.user_profile_id == profile_id,
             PracticeEntry.entry_type == EntryType.PAYMENT.value,
         )
+        .order_by(PracticeEntry.occurred_on.asc(), PracticeEntry.id.asc())
         .all()
     )
-    for pay in payments:
-        if invoice_id in payment_invoice_ids(pay):
-            remaining += 1
-            break
-    if remaining:
-        invoice.status = DocumentStatus.PAID.value
-    elif invoice.status == DocumentStatus.PAID.value:
-        invoice.status = DocumentStatus.DRAFT.value
-    invoice.updated_at = datetime.utcnow()
+    credits = allocate_invoice_credits(
+        amounts,
+        [(_money(pay.amount or 0), payment_invoice_ids(pay)) for pay in payments],
+    )
+    db.info[key] = credits
+    db.info[("invoice_rows", profile_id)] = invoices
+    return credits
+
+
+def _paid_and_balance(db: Session, row: PracticeDocument) -> tuple[Decimal, Decimal]:
+    due = _money(row.amount)
+    if row.kind != DocumentKind.INVOICE.value or row.status == DocumentStatus.VOID.value:
+        return Decimal("0.00"), due
+    paid = _money(invoice_credit_map(db, row.user_profile_id).get(row.id, 0))
+    # A Paid invoice with no linked receipt was closed on purpose. Keep it closed.
+    if row.status == DocumentStatus.PAID.value and paid <= 0:
+        return due, Decimal("0.00")
+    balance = due - paid
+    if balance < 0:
+        balance = Decimal("0.00")
+    return paid, _money(balance)
+
+
+def apply_invoice_settlement(
+    db: Session,
+    profile_id: int,
+    touched_ids: list[int] | None = None,
+) -> bool:
+    """Mark Paid only when linked receipts cover the invoice.
+
+    A passive refresh (opening the invoice list) reopens a part-paid invoice.
+    It leaves a Paid invoice with no linked receipt alone. touched_ids are
+    invoices whose payment link just changed, so removing the last receipt
+    opens them again.
+    """
+    credits = invoice_credit_map(db, profile_id, refresh=True)
+    touched = {invoice_id for invoice_id in (touched_ids or []) if invoice_id is not None}
+    changed = False
+    for row in db.info.get(("invoice_rows", profile_id), []):
+        if row.status == DocumentStatus.VOID.value:
+            continue
+        due = _money(row.amount)
+        paid = _money(credits.get(row.id, 0))
+        settled = invoice_is_settled(due, paid)
+        if settled:
+            if row.status != DocumentStatus.PAID.value:
+                row.status = DocumentStatus.PAID.value
+                row.updated_at = datetime.utcnow()
+                changed = True
+            continue
+        if row.status != DocumentStatus.PAID.value:
+            continue
+        if paid > 0 or row.id in touched:
+            row.status = DocumentStatus.DRAFT.value
+            row.updated_at = datetime.utcnow()
+            changed = True
+    return changed
+
+
+def refresh_invoice_settlement(db: Session, profile_id: int) -> bool:
+    """Correct stored Paid flags while a page is being read. Caller commits."""
+    changed = apply_invoice_settlement(db, profile_id)
+    if changed:
+        db.commit()
+    return changed
+
+
+def sync_invoice_payment_status(db: Session, profile_id: int, invoice_id: int | None) -> None:
+    if invoice_id is None:
+        return
+    apply_invoice_settlement(db, profile_id, [invoice_id])
 
 
 def sync_payment_invoices(db: Session, profile_id: int, invoice_ids: list[int | None]) -> None:
-    seen: set[int] = set()
-    for invoice_id in invoice_ids:
-        if invoice_id is None or invoice_id in seen:
-            continue
-        seen.add(invoice_id)
-        sync_invoice_payment_status(db, profile_id, invoice_id)
+    apply_invoice_settlement(db, profile_id, [invoice_id for invoice_id in invoice_ids if invoice_id is not None])
 
 
 def record_invoice_payment(
@@ -505,8 +662,17 @@ def record_invoice_payment(
             document_ids=[invoice.id],
             occurred_on=day,
         )
-    invoice.status = DocumentStatus.PAID.value
-    invoice.updated_at = datetime.utcnow()
+        db.flush()
+        apply_invoice_settlement(db, profile_id, [invoice.id])
+        return
+    if invoice_is_settled(_money(invoice.amount), _money(amount)):
+        invoice.status = DocumentStatus.PAID.value
+        invoice.updated_at = datetime.utcnow()
+        return
+    raise HTTPException(
+        400,
+        "A part payment has to be recorded on the project file so the balance stays open.",
+    )
 
 
 @router.get("/documents", response_model=list[DocumentOut])
@@ -528,6 +694,8 @@ def list_documents(
     if not include_archived:
         q = q.filter(PracticeDocument.is_archived.is_(False))
     rows = q.order_by(PracticeDocument.issued_on.desc(), PracticeDocument.id.desc()).all()
+    if kind in (None, DocumentKind.INVOICE.value):
+        refresh_invoice_settlement(db, profile_id)
     return [_document_out(db, r) for r in rows]
 
 
@@ -752,6 +920,9 @@ def _documents_for_batch(
         if row.kind != DocumentKind.INVOICE.value:
             raise HTTPException(400, "Batch print is for invoices only")
         _require_document_feature(db, profile_id, row.kind)
+    if refresh_invoice_settlement(db, profile_id):
+        for row in out:
+            db.refresh(row)
     return out
 
 
@@ -831,6 +1002,8 @@ def get_document(
     )
     if not row:
         raise HTTPException(404, "Document not found")
+    if row.kind == DocumentKind.INVOICE.value:
+        refresh_invoice_settlement(db, profile_id)
     return _document_out(db, row)
 
 
@@ -849,6 +1022,8 @@ def document_pdf(
     if not row:
         raise HTTPException(404, "Document not found")
     _require_document_feature(db, profile.id, row.kind)
+    if row.kind == DocumentKind.INVOICE.value and refresh_invoice_settlement(db, profile.id):
+        db.refresh(row)
     pdf_bytes = _document_pdf_bytes(db, profile, row)
     safe = (row.number or row.kind).replace(" ", "_")
     return Response(
@@ -876,6 +1051,8 @@ def document_preview(
     if not row:
         raise HTTPException(404, "Document not found")
     _require_document_feature(db, profile.id, row.kind)
+    if row.kind == DocumentKind.INVOICE.value and refresh_invoice_settlement(db, profile.id):
+        db.refresh(row)
     from app.modules.practice.document_pdf import rasterize_pdf_pages
 
     pdf_bytes = _document_pdf_bytes(db, profile, row)
@@ -1191,10 +1368,19 @@ def create_expense(
     if not project:
         raise HTTPException(400, "Expense must sit on a project file")
     _ledger(db, profile_id, body.ledger_id, expect_type="expense")
-    amount = _money(body.amount)
+    quantity, unit_amount, amount = expense_amounts(body.quantity, body.unit_amount, body.amount)
     supplier = _assert_supplier(db, profile_id, body.supplier_id)
     vendor = (supplier.name if supplier else None) or _clean_vendor(body.vendor_name)
     notes = (body.notes or "").strip() or None
+    flags = resolve_refund(
+        is_refund=bool(body.is_refund),
+        staff_id=body.staff_id,
+        refund_paid=False,
+        refund_paid_on=None,
+        clear_staff=True,
+    )
+    if flags["is_refund"]:
+        flags["staff_id"] = assert_refund_staff(db, profile_id, flags["staff_id"])
     row = PracticeExpense(
         user_profile_id=profile_id,
         project_id=body.project_id,
@@ -1203,8 +1389,14 @@ def create_expense(
         description=body.description.strip(),
         vendor_name=vendor,
         amount=amount,
+        quantity=quantity,
+        unit_amount=unit_amount,
         incurred_on=body.incurred_on or date.today(),
         notes=notes,
+        is_refund=flags["is_refund"],
+        staff_id=flags["staff_id"],
+        refund_paid=flags["refund_paid"],
+        refund_paid_on=flags["refund_paid_on"],
     )
     db.add(row)
     db.flush()
@@ -1214,7 +1406,7 @@ def create_expense(
         project.id,
         EntryType.EXPENSE.value,
         body.description.strip(),
-        _expense_trail_body(vendor, notes),
+        _expense_trail_body(vendor, notes, quantity, unit_amount),
         amount,
         expense_id=row.id,
         occurred_on=row.incurred_on,
@@ -1258,8 +1450,25 @@ def update_expense(
         data["vendor_name"] = _clean_vendor(data["vendor_name"])
     if "notes" in data and data["notes"] is not None:
         data["notes"] = data["notes"].strip() or None
-    if "amount" in data and data["amount"] is not None:
-        data["amount"] = _money(data["amount"])
+    if any(key in data for key in ("quantity", "unit_amount", "amount")):
+        if "unit_amount" in data:
+            quantity, unit_amount, amount = expense_amounts(
+                data.get("quantity", row.quantity),
+                data.get("unit_amount"),
+                None,
+            )
+        elif "quantity" in data:
+            quantity, unit_amount, amount = expense_amounts(
+                data.get("quantity"),
+                row.unit_amount,
+                None,
+            )
+        else:
+            quantity, unit_amount, amount = expense_amounts(row.quantity, None, data.get("amount"))
+        data["quantity"] = quantity
+        data["unit_amount"] = unit_amount
+        data["amount"] = amount
+    data.update(merge_refund(row, data, clear_staff=True, db=db, profile_id=profile_id))
     for key, value in data.items():
         setattr(row, key, value)
     _sync_expense_trail(db, profile_id, row)
@@ -1286,6 +1495,9 @@ def _travel_out(db: Session, row: PracticeTravel) -> TravelOut:
         amount=_money(row.amount),
         occurred_on=row.occurred_on,
         notes=row.notes,
+        is_refund=bool(getattr(row, "is_refund", False)),
+        refund_paid=bool(getattr(row, "refund_paid", False)),
+        refund_paid_on=getattr(row, "refund_paid_on", None),
         created_at=row.created_at,
     )
 
@@ -1357,6 +1569,13 @@ def create_travel(
         raise HTTPException(400, "Price per litre cannot be negative")
     if amount < 0:
         raise HTTPException(400, "Amount paid cannot be negative")
+    flags = resolve_refund(
+        is_refund=bool(body.is_refund),
+        staff_id=staff.id,
+        refund_paid=False,
+        refund_paid_on=None,
+        clear_staff=False,
+    )
     row = PracticeTravel(
         user_profile_id=profile_id,
         project_id=body.project_id,
@@ -1367,6 +1586,9 @@ def create_travel(
         amount=amount,
         occurred_on=body.occurred_on or date.today(),
         notes=(body.notes or "").strip() or None,
+        is_refund=flags["is_refund"],
+        refund_paid=flags["refund_paid"],
+        refund_paid_on=flags["refund_paid_on"],
     )
     db.add(row)
     db.flush()
@@ -1427,6 +1649,7 @@ def update_travel(
             raise HTTPException(400, "Amount paid cannot be negative")
     if "notes" in data and data["notes"] is not None:
         data["notes"] = data["notes"].strip() or None
+    data.update(merge_refund(row, data, clear_staff=False, db=db, profile_id=profile_id))
     for key, value in data.items():
         setattr(row, key, value)
     _sync_travel_trail(db, profile_id, row)
@@ -1543,6 +1766,7 @@ def project_statement(
         .order_by(PracticeDocument.issued_on.asc(), PracticeDocument.id.asc())
         .all()
     )
+    refresh_invoice_settlement(db, profile.id)
     expenses = (
         db.query(PracticeExpense)
         .filter(

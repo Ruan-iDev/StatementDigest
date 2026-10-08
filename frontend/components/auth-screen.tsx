@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FlowMark } from "@/components/flow-mark";
 import { getDesktopBridge, isDesktopApp } from "@/lib/desktop";
 import { getLastDisplayName, getLastUsername, setLastUser } from "@/lib/last-user";
 import { cn } from "@/lib/utils";
@@ -129,9 +130,8 @@ export function AuthScreen({ hasUsers, onAuthenticated }: Props) {
             entered ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"
           )}
         >
-          <BrandLogo />
-          <p className="mt-5 text-xs uppercase tracking-[0.2em] text-white/40">LedgerFlow</p>
-          <h1 className="mt-4 text-center text-3xl font-medium tracking-tight sm:text-4xl">
+          <FlowMark size="welcome" entered={entered} />
+          <h1 className="mt-1 text-center text-2xl font-medium tracking-tight text-white/90 sm:text-3xl">
             Welcome back, {greetAs}
           </h1>
           <p className="mx-auto mt-4 max-w-md text-center text-sm leading-relaxed text-white/55">
@@ -197,9 +197,8 @@ export function AuthScreen({ hasUsers, onAuthenticated }: Props) {
           entered ? "translate-y-0 opacity-100" : "translate-y-3 opacity-0"
         )}
       >
-        <BrandLogo />
-        <p className="mt-5 text-xs uppercase tracking-[0.2em] text-white/40">LedgerFlow</p>
-        <h1 className="mt-4 text-center text-3xl font-medium tracking-tight sm:text-4xl">
+        <FlowMark size="welcome" entered={entered} />
+        <h1 className="mt-1 text-center text-2xl font-medium tracking-tight text-white/90 sm:text-3xl">
           Log in
         </h1>
         <p className="mx-auto mt-4 max-w-md text-center text-sm leading-relaxed text-white/55">
@@ -276,17 +275,6 @@ export function AuthScreen({ hasUsers, onAuthenticated }: Props) {
         </form>
       </div>
     </div>
-  );
-}
-
-function BrandLogo() {
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src="/splash-logo.svg"
-      alt="LedgerFlow"
-      className="mx-auto h-auto w-[min(140px,36vw)] drop-shadow-[0_0_28px_rgba(92,225,255,0.25)]"
-    />
   );
 }
 

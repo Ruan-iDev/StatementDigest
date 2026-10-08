@@ -7,7 +7,7 @@ import { MonthlyComparisonChart } from "@/components/monthly-comparison-chart";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { LEDGER_FLOW } from "@/modules/registry";
 
-export default function LedgerFlowHomePage() {
+export default function FlowHomePage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

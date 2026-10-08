@@ -330,7 +330,7 @@ export async function pagesToPdf(pages: PreviewPage[], title = "Document"): Prom
   const infoId = 3 + jpegs.length * 3;
   addObj(
     ascii(
-      `${infoId} 0 obj\n<< /Title (${pdfEscape(title)}) /Producer (LedgerFlow) >>\nendobj\n`
+      `${infoId} 0 obj\n<< /Title (${pdfEscape(title)}) /Producer (Flow) >>\nendobj\n`
     )
   );
 

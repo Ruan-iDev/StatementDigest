@@ -533,7 +533,7 @@ def generate_period_report_pdf(
     story.append(Spacer(1, 16))
     story.append(
         Paragraph(
-            f"Generated locally by LedgerFlow · {title} · Not financial advice",
+            f"Generated locally by Flow · {title} · Not financial advice",
             st["footer"],
         )
     )
@@ -782,7 +782,7 @@ def generate_pl_matrix_pdf(
     story.append(Spacer(1, 6))
     story.append(
         Paragraph(
-            "Generated locally by LedgerFlow · Portrait A4 matrix · Not financial advice",
+            "Generated locally by Flow · Portrait A4 matrix · Not financial advice",
             footer_style,
         )
     )
@@ -1013,7 +1013,7 @@ def generate_monthly_overview_pdf(
     story.append(Spacer(1, 5))
     story.append(
         Paragraph(
-            "Generated locally by LedgerFlow · Landscape A4 for meetings · Not financial advice",
+            "Generated locally by Flow · Landscape A4 for meetings · Not financial advice",
             footer_style,
         )
     )

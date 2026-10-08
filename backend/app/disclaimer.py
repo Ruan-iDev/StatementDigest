@@ -9,7 +9,7 @@ DISCLAIMER_TITLE = "Before you process statements"
 
 DISCLAIMER_BODY = """This application is a tool only.
 
-LedgerFlow helps you import and organise bank statement data on your machine. It does not replace professional accounting, tax, or financial advice.
+Flow helps you import and organise bank statement data on your machine. It does not replace professional accounting, tax, or financial advice.
 
 You remain fully responsible for reviewing and double-checking every transaction, amount, date, category, and report produced by this app before you disclose, share, export, or rely on that information with any third party (including accountants, tax authorities, banks, partners, or other software).
 

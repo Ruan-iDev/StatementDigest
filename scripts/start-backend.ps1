@@ -1,4 +1,4 @@
-# Start LedgerFlow FastAPI backend only.
+# Start Flow FastAPI backend only.
 # Usage: .\scripts\start-backend.ps1
 # Pass -Install to force reinstall Python deps.
 
@@ -28,7 +28,7 @@ if ($Install -or $createdVenv) {
     & $VenvPython -m pip install -r requirements.txt
 }
 
-$Host.UI.RawUI.WindowTitle = "LedgerFlow API"
+$Host.UI.RawUI.WindowTitle = "Flow API"
 # Reserved for this app — not uvicorn's default 8000.
 if (-not $env:LEDGERFLOW_HOST) { $env:LEDGERFLOW_HOST = "127.0.0.1" }
 if (-not $env:LEDGERFLOW_PORT) { $env:LEDGERFLOW_PORT = "8470" }

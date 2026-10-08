@@ -206,6 +206,14 @@ class WorkflowYearOption(BaseModel):
     has_data: bool
 
 
+class WorkflowCalendarYear(BaseModel):
+    """January–December year chip for the By project report."""
+
+    year: int
+    label: str
+    is_current: bool
+
+
 class WorkflowOverviewPoint(BaseModel):
     month_index: int
     month: str
@@ -242,6 +250,15 @@ class WorkflowReportLine(BaseModel):
     amount: Decimal
 
 
+class WorkflowLedgerLine(BaseModel):
+    ledger_id: Optional[int] = None
+    name: str
+    type: str
+    amount: Decimal
+    count: int = 0
+    is_archived: bool = False
+
+
 class WorkflowPLLine(BaseModel):
     ledger_id: Optional[int] = None
     ledger_name: str
@@ -257,6 +274,64 @@ class WorkflowPLOut(BaseModel):
     net: Decimal = Decimal("0.00")
 
 
+class WorkflowProjectCol(BaseModel):
+    project_id: Optional[int] = None
+    name: str
+
+
+class WorkflowProjectLedgerRow(BaseModel):
+    ledger_id: Optional[int] = None
+    ledger_name: str
+    ledger_type: str
+    amounts: list[Decimal] = Field(default_factory=list)
+    total: Decimal = Decimal("0.00")
+
+
+class WorkflowProjectPLOut(BaseModel):
+    """Profit and loss with projects as columns and Work Flow ledgers as rows."""
+
+    projects: list[WorkflowProjectCol] = Field(default_factory=list)
+    income_rows: list[WorkflowProjectLedgerRow] = Field(default_factory=list)
+    expense_rows: list[WorkflowProjectLedgerRow] = Field(default_factory=list)
+    income_totals: list[Decimal] = Field(default_factory=list)
+    expense_totals: list[Decimal] = Field(default_factory=list)
+    net_totals: list[Decimal] = Field(default_factory=list)
+    total_income: Decimal = Decimal("0.00")
+    total_expenses: Decimal = Decimal("0.00")
+    total_net: Decimal = Decimal("0.00")
+
+
+class WorkflowMonthCol(BaseModel):
+    """One month column in the Work Flow profit and loss (always 12, left to right)."""
+
+    month_index: int
+    month: str
+    month_name: str
+    label: str
+
+
+class WorkflowMonthLedgerRow(BaseModel):
+    ledger_id: Optional[int] = None
+    ledger_name: str
+    ledger_type: str
+    amounts: list[Decimal] = Field(default_factory=list)
+    total: Decimal = Decimal("0.00")
+
+
+class WorkflowMonthPLOut(BaseModel):
+    """Profit and loss with financial-year months as columns and Work Flow ledgers as rows."""
+
+    months: list[WorkflowMonthCol] = Field(default_factory=list)
+    income_rows: list[WorkflowMonthLedgerRow] = Field(default_factory=list)
+    expense_rows: list[WorkflowMonthLedgerRow] = Field(default_factory=list)
+    month_income_totals: list[Decimal] = Field(default_factory=list)
+    month_expense_totals: list[Decimal] = Field(default_factory=list)
+    month_net_totals: list[Decimal] = Field(default_factory=list)
+    total_income: Decimal = Decimal("0.00")
+    total_expenses: Decimal = Decimal("0.00")
+    net_result: Decimal = Decimal("0.00")
+
+
 class WorkflowReportOut(BaseModel):
     currency: str
     fy_start_month: int
@@ -265,13 +340,19 @@ class WorkflowReportOut(BaseModel):
     date_from: date
     date_to: date
     available_years: list[WorkflowYearOption] = Field(default_factory=list)
+    calendar_year: int = 0
+    calendar_label: str = ""
+    available_calendar_years: list[WorkflowCalendarYear] = Field(default_factory=list)
     quotes: list[WorkflowReportLine] = Field(default_factory=list)
     invoices: list[WorkflowReportLine] = Field(default_factory=list)
     payments: list[WorkflowReportLine] = Field(default_factory=list)
     expenses: list[WorkflowReportLine] = Field(default_factory=list)
     wages: list[WorkflowReportLine] = Field(default_factory=list)
+    ledgers: list[WorkflowLedgerLine] = Field(default_factory=list)
     totals: StatementTotals
     pl: WorkflowPLOut = Field(default_factory=WorkflowPLOut)
+    month_pl: WorkflowMonthPLOut = Field(default_factory=WorkflowMonthPLOut)
+    project_pl: WorkflowProjectPLOut = Field(default_factory=WorkflowProjectPLOut)
 
 
 class FeatureFlagsOut(BaseModel):
@@ -377,6 +458,8 @@ class DocumentOut(ORMModel):
     number: str
     title: str
     amount: Decimal
+    amount_paid: Decimal = Decimal("0")
+    balance: Decimal = Decimal("0")
     issued_on: Optional[date] = None
     due_on: Optional[date] = None
     party_id: Optional[int] = None
@@ -509,21 +592,31 @@ class ExpenseCreate(BaseModel):
     project_id: int
     ledger_id: int
     description: str = Field(min_length=1, max_length=240)
-    amount: Decimal
+    amount: Optional[Decimal] = None
+    quantity: Decimal = Decimal("1")
+    unit_amount: Optional[Decimal] = None
     incurred_on: Optional[date] = None
     supplier_id: Optional[int] = None
     vendor_name: Optional[str] = None
     notes: Optional[str] = None
+    is_refund: bool = False
+    staff_id: Optional[int] = None
 
 
 class ExpenseUpdate(BaseModel):
     ledger_id: Optional[int] = None
     description: Optional[str] = Field(default=None, min_length=1, max_length=240)
     amount: Optional[Decimal] = None
+    quantity: Optional[Decimal] = None
+    unit_amount: Optional[Decimal] = None
     incurred_on: Optional[date] = None
     supplier_id: Optional[int] = None
     vendor_name: Optional[str] = None
     notes: Optional[str] = None
+    is_refund: Optional[bool] = None
+    staff_id: Optional[int] = None
+    refund_paid: Optional[bool] = None
+    refund_paid_on: Optional[date] = None
 
 
 class ExpenseOut(ORMModel):
@@ -537,9 +630,16 @@ class ExpenseOut(ORMModel):
     description: str
     vendor_name: Optional[str] = None
     amount: Decimal
+    quantity: Decimal = Decimal("1")
+    unit_amount: Decimal = Decimal("0")
     incurred_on: Optional[date] = None
     notes: Optional[str] = None
     is_archived: bool
+    is_refund: bool = False
+    staff_id: Optional[int] = None
+    staff_name: Optional[str] = None
+    refund_paid: bool = False
+    refund_paid_on: Optional[date] = None
     created_at: datetime
 
 
@@ -552,6 +652,7 @@ class TravelCreate(BaseModel):
     amount: Decimal
     occurred_on: Optional[date] = None
     notes: Optional[str] = None
+    is_refund: bool = False
 
 
 class TravelUpdate(BaseModel):
@@ -562,6 +663,9 @@ class TravelUpdate(BaseModel):
     amount: Optional[Decimal] = None
     occurred_on: Optional[date] = None
     notes: Optional[str] = None
+    is_refund: Optional[bool] = None
+    refund_paid: Optional[bool] = None
+    refund_paid_on: Optional[date] = None
 
 
 class TravelOut(ORMModel):
@@ -576,6 +680,9 @@ class TravelOut(ORMModel):
     amount: Decimal
     occurred_on: Optional[date] = None
     notes: Optional[str] = None
+    is_refund: bool = False
+    refund_paid: bool = False
+    refund_paid_on: Optional[date] = None
     created_at: datetime
 
 
@@ -759,6 +866,8 @@ class WageCreate(BaseModel):
     notes: Optional[str] = None
     deductions: list[WageDeductionIn] = Field(default_factory=list)
     additions: list[WageDeductionIn] = Field(default_factory=list)
+    is_refund: bool = False
+    refund_staff_id: Optional[int] = None
 
 
 class WageUpdate(BaseModel):
@@ -772,6 +881,10 @@ class WageUpdate(BaseModel):
     notes: Optional[str] = None
     deductions: Optional[list[WageDeductionIn]] = None
     additions: Optional[list[WageDeductionIn]] = None
+    is_refund: Optional[bool] = None
+    refund_staff_id: Optional[int] = None
+    refund_paid: Optional[bool] = None
+    refund_paid_on: Optional[date] = None
 
 
 class WageOut(ORMModel):
@@ -792,7 +905,26 @@ class WageOut(ORMModel):
     additions: list[WageDeductionOut] = Field(default_factory=list)
     occurred_on: Optional[date] = None
     notes: Optional[str] = None
+    is_refund: bool = False
+    refund_staff_id: Optional[int] = None
+    refund_staff_name: Optional[str] = None
+    refund_paid: bool = False
+    refund_paid_on: Optional[date] = None
     created_at: datetime
+
+
+class StaffRefundOut(BaseModel):
+    source: str
+    id: int
+    project_id: int
+    project_name: Optional[str] = None
+    staff_id: Optional[int] = None
+    staff_name: Optional[str] = None
+    label: str
+    amount: Decimal
+    occurred_on: Optional[date] = None
+    refund_paid: bool = False
+    refund_paid_on: Optional[date] = None
 
 
 class SupplierSpendTotals(BaseModel):
@@ -804,6 +936,7 @@ class StaffStatementOut(BaseModel):
     staff: StaffOut
     wages: list[WageOut] = Field(default_factory=list)
     wage_history: list[StaffWageHistoryOut] = Field(default_factory=list)
+    refunds: list[StaffRefundOut] = Field(default_factory=list)
     totals: SupplierSpendTotals
 
 

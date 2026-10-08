@@ -143,7 +143,7 @@ _SKIP_NAMES = {"ledgerflow.db-wal", "ledgerflow.db-shm"}
 
 
 def _app_version() -> str:
-    return (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.3").strip() or "2.1.3"
+    return (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.4").strip() or "2.1.4"
 
 
 def _unlink(path: str) -> None:
@@ -182,7 +182,7 @@ def _write_backup_zip() -> Path:
                 dst.close()
                 src.close()
         manifest = {
-            "app": "LedgerFlow",
+            "app": "Flow",
             "kind": _BACKUP_KIND,
             "version": _app_version(),
             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -211,7 +211,7 @@ def _write_backup_zip() -> Path:
 def download_backup():
     """Download a zip of the on-device database plus uploads and logos."""
     path = _write_backup_zip()
-    filename = f"LedgerFlow-backup-{date.today().isoformat()}.zip"
+    filename = f"Flow-backup-{date.today().isoformat()}.zip"
     return FileResponse(
         path,
         media_type="application/zip",
@@ -222,10 +222,10 @@ def download_backup():
 
 @router.post("/local-data/restore", response_model=LocalDataRestoreResult)
 async def restore_backup(file: UploadFile = File(...)):
-    """Replace this PC's data from a LedgerFlow backup zip (device migrate)."""
+    """Replace this PC's data from a Flow backup zip (device migrate)."""
     name = (file.filename or "").lower()
     if not name.endswith(".zip"):
-        raise HTTPException(400, "Upload a LedgerFlow backup .zip file")
+        raise HTTPException(400, "Upload a Flow backup .zip file")
     ensure_data_dirs()
     raw = await file.read()
     if len(raw) < 64:
@@ -253,8 +253,8 @@ async def restore_backup(file: UploadFile = File(...)):
                 meta = json.loads(manifest_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError as exc:
                 raise HTTPException(400, "Backup manifest is unreadable") from exc
-            if meta.get("kind") != _BACKUP_KIND or meta.get("app") != "LedgerFlow":
-                raise HTTPException(400, "That zip is not a LedgerFlow data backup")
+            if meta.get("kind") != _BACKUP_KIND or meta.get("app") not in ("Flow", "LedgerFlow"):
+                raise HTTPException(400, "That zip is not a Flow data backup")
         if not db_file.is_file():
             raise HTTPException(400, "Backup is missing ledgerflow.db")
 

@@ -1,4 +1,4 @@
-"""Golden regression tests for LedgerFlow statement parsing.
+"""Golden regression tests for Flow statement parsing.
 
 These tests lock "edition 1" accuracy for known bank islands:
   - Discovery Personal — LOCKED (human: 226 txs · 100% accurate)

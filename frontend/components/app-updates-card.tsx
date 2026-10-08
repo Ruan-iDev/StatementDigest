@@ -75,7 +75,7 @@ export function AppUpdatesCard() {
     setDownloadPath(null);
 
     const bridge = getDesktopBridge();
-    const suggested = `LedgerFlow-${remote.version}-Portable.exe`;
+    const suggested = `Flow-${remote.version}-Portable.exe`;
 
     try {
       if (bridge?.downloadUpdate) {
@@ -87,7 +87,7 @@ export function AppUpdatesCard() {
         setDownloadPath(result.path || null);
         setMessage(
           result.path
-            ? `Downloaded to ${result.path}. Close LedgerFlow, run the new file, and you can delete the old portable .exe.`
+            ? `Downloaded to ${result.path}. Close Flow, run the new file, and you can delete the old portable .exe.`
             : result.message || "Download finished. Run the new installer/portable file."
         );
         return;
@@ -101,7 +101,7 @@ export function AppUpdatesCard() {
       }
       setStatus("downloaded");
       setMessage(
-        "Download started in your browser. When it finishes, close LedgerFlow and run the new file."
+        "Download started in your browser. When it finishes, close Flow and run the new file."
       );
     } catch (e: unknown) {
       setStatus("error");
@@ -126,7 +126,7 @@ export function AppUpdatesCard() {
           )}
         </CardTitle>
         <CardDescription>
-          Check online for a newer LedgerFlow build. Requires an internet connection. Your
+          Check online for a newer Flow build. Requires an internet connection. Your
           statements and database stay on this PC — only the app package is downloaded.
         </CardDescription>
       </CardHeader>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { FlowMark } from "@/components/flow-mark";
 import { pickSplashQuote } from "@/lib/splash-quotes";
 import { cn } from "@/lib/utils";
 
@@ -11,7 +12,7 @@ type Props = {
 };
 
 /**
- * Full-screen black splash: logo fades in, Welcome, cycling calm quotes.
+ * Full-screen black splash: Flow in front of the logo, then Welcome and a calm quote.
  * Used in browser / as a soft bridge after the desktop native splash.
  */
 export function AppSplash({ exiting = false, className }: Props) {
@@ -55,20 +56,11 @@ export function AppSplash({ exiting = false, className }: Props) {
       aria-busy={!exiting}
       aria-live="polite"
     >
-      <div className="flex max-w-md flex-col items-center px-8 text-center">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/splash-logo.svg"
-          alt="LedgerFlow"
-          className={cn(
-            "h-auto w-[min(220px,42vw)] transition-all ease-out",
-            entered && !exiting ? "scale-100 opacity-100" : "scale-95 opacity-0"
-          )}
-          style={{ transitionDuration: "1.4s" }}
-        />
+      <div className="flex max-w-xl flex-col items-center px-8 text-center">
+        <FlowMark entered={entered && !exiting} />
         <p
           className={cn(
-            "mt-7 text-[clamp(1.35rem,2.4vw,1.75rem)] font-medium tracking-wide transition-opacity delay-300",
+            "mt-1 text-[clamp(0.95rem,1.7vw,1.15rem)] font-medium uppercase tracking-[0.32em] text-white/75 transition-opacity delay-300",
             entered && !exiting ? "opacity-100" : "opacity-0"
           )}
           style={{ transitionDuration: "1.2s" }}

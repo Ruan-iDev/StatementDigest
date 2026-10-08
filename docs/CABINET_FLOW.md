@@ -92,7 +92,7 @@ The owner asked whether the separate ERP could be built into Cabinet Flow. The a
 |--|--|
 | **Name** | iDev-ERP (`package.json` name `mycuttinglist-app`, version **4.4.29** on 2026-09-30) |
 | **On this PC** | `C:\Users\Ruan Farquhar\OneDrive\PersoanL Files\Documents\GitHub\iDev-ERP` |
-| **GitHub** | Same account as this app (`Ruan-iDev`). On 2026-09-30 the public repo list showed **StatementDigest** only. Treat iDev-ERP as the local repo above. |
+| **GitHub** | Same account as this app (`Ruan-iDev`). Rename the repo from **StatementDigest** to **Flow**. Treat iDev-ERP as the local repo above. |
 | **Stack there** | Vite + React, Supabase (cloud Postgres), realtime document locks, multi-tenant workspaces and roles |
 | **Stack here** | Electron portable EXE, Next.js static UI, FastAPI, local SQLite |
 
@@ -108,7 +108,7 @@ Read these files in the ERP repo when a slice needs the real shop behaviour. Do 
 | `ENGINE_CONTRACT.md` | Pricing / expand pipeline contract |
 | `Services/constructorResolve.ts`, `doorResolve.ts`, `exportOptiPlanCSV.ts`, `OptimizationEngine.ts` | Constructor, doors, saw files, nesting |
 
-iDev-ERP **keeps running** for live workshops until a LedgerFlow slice is good enough to switch. Moving old Supabase jobs into this app is a separate decision (see Open below).
+iDev-ERP **keeps running** for live workshops until a Flow slice is good enough to switch. Moving old Supabase jobs into this app is a separate decision (see Open below).
 
 ---
 
@@ -130,7 +130,7 @@ This is the behaviour Cabinet Flow is meant to grow into. Wording follows the ER
 
 ---
 
-## How it sits in LedgerFlow
+## How it sits in Flow
 
 Three modules, one app:
 
