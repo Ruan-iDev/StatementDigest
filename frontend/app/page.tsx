@@ -30,8 +30,8 @@ export default function FlowHomePage() {
         </p>
         <h1 className="page-title">Ledger Flow</h1>
         <p className="page-subtitle max-w-xl">
-          The books. Upload statements, clear the queue, report, and tune setup. Work Flow sits
-          next door — clients and billing stay out of statement upload.
+          The books. Upload statements, clear the queue, report, and keep ledgers and rules. Work
+          Flow sits next door — clients and billing stay out of statement upload.
         </p>
       </header>
 
@@ -63,7 +63,11 @@ export default function FlowHomePage() {
                     ? "Review and categorise transactions that still need a ledger."
                     : item.href === "/reports"
                       ? "Profit & loss, budgets, and PDF exports for your books."
-                      : "Bank profiles, ledger accounts, rules, and preferences."
+                      : item.href === "/ledgers"
+                        ? "Create, archive, and budget the accounts you categorise into."
+                        : item.href === "/rules"
+                          ? "Auto-file recurring merchants into the right ledger."
+                          : "Delete imported transactions for a year or month. Does not touch Work Flow."
               }
               icon={item.icon}
               accent={item.accent}

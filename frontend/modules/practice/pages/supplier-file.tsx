@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { practiceApi } from "@/modules/practice/lib/api";
 import { tradingAsLine } from "@/modules/practice/pages/client-picker";
-import { PartyFormModal } from "@/modules/practice/pages/party-form";
+import { PartyFormModal, type PartyLogoChange } from "@/modules/practice/pages/party-form";
 import { openPdfPreview } from "@/modules/practice/lib/pdf-preview";
 import {
   documentEditorHref,
@@ -50,9 +50,11 @@ export function PracticeSupplierFilePage() {
     load().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not open supplier"));
   }, [id, validId]);
 
-  async function save(body: PartyWrite) {
+  async function save(body: PartyWrite, logo?: PartyLogoChange) {
     if (!data) return;
-    await practiceApi.parties.update(data.party.id, body);
+    const row = await practiceApi.parties.update(data.party.id, body);
+    if (logo?.file) await practiceApi.parties.uploadLogo(row.id, logo.file);
+    else if (logo?.remove) await practiceApi.parties.deleteLogo(row.id);
     await load();
   }
 

@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
 import {
   clientFileHref,
   documentEditorHref,
@@ -18,8 +17,51 @@ import {
   type PartyWrite,
   type PracticeParty,
 } from "@/modules/practice/lib/types";
-import { PartyFormModal } from "@/modules/practice/pages/party-form";
+import { PartyFormModal, type PartyLogoChange } from "@/modules/practice/pages/party-form";
 import { openPdfPreview } from "@/modules/practice/lib/pdf-preview";
+
+function SupplierLogo({ id, hasLogo, name }: { id: number; hasLogo: boolean; name: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!hasLogo) {
+      setUrl(null);
+      return;
+    }
+    let live = true;
+    let objectUrl: string | null = null;
+    practiceApi.parties.logoObjectUrl(id).then((next) => {
+      if (!live) {
+        if (next) URL.revokeObjectURL(next);
+        return;
+      }
+      objectUrl = next;
+      setUrl(next);
+    });
+    return () => {
+      live = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [id, hasLogo]);
+  if (url) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={url}
+        alt=""
+        className="h-9 w-9 shrink-0 rounded-md border border-border bg-white object-contain"
+      />
+    );
+  }
+  const mark = (name.trim().charAt(0) || "S").toUpperCase();
+  return (
+    <div
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 text-xs font-medium text-muted-foreground"
+      aria-hidden
+    >
+      {mark}
+    </div>
+  );
+}
 
 type Props = {
   kind: PartyKind;
@@ -39,7 +81,6 @@ export function PracticePartiesPage({
   hideCommerce = false,
 }: Props) {
   const router = useRouter();
-  const { flags } = useModuleFlags();
   const isClient = kind === "client";
   const title = isClient ? "Clients" : "Suppliers";
   const noun = isClient ? "client" : "supplier";
@@ -76,9 +117,12 @@ export function PracticePartiesPage({
     setFormOpen(true);
   }
 
-  async function save(body: PartyWrite) {
-    if (editing) await practiceApi.parties.update(editing.id, body);
-    else await practiceApi.parties.create(kind, body);
+  async function save(body: PartyWrite, logo?: PartyLogoChange) {
+    const row = editing
+      ? await practiceApi.parties.update(editing.id, body)
+      : await practiceApi.parties.create(kind, body);
+    if (logo?.file) await practiceApi.parties.uploadLogo(row.id, logo.file);
+    else if (logo?.remove) await practiceApi.parties.deleteLogo(row.id);
     await load();
   }
 
@@ -162,26 +206,31 @@ export function PracticePartiesPage({
               }}
             >
               <CardContent className="flex flex-wrap items-start justify-between gap-3 py-4">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="font-medium">{row.name}</div>
-                  {row.trading_name && row.trading_name !== row.name && (
-                    <div className="text-sm">t/a {row.trading_name}</div>
+                <div className="flex min-w-0 items-start gap-3">
+                  {!isClient && (
+                    <SupplierLogo id={row.id} hasLogo={Boolean(row.has_logo)} name={row.name} />
                   )}
-                  <div className="text-xs text-muted-foreground">
-                    {[
-                      row.party_type === "business" ? "Business" : "Individual",
-                      row.contact_name,
-                      row.phone,
-                      row.email,
-                      row.city,
-                      row.vat_number ? `VAT ${row.vat_number}` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-medium">{row.name}</div>
+                    {row.trading_name && row.trading_name !== row.name && (
+                      <div className="text-sm">t/a {row.trading_name}</div>
+                    )}
+                    <div className="text-xs text-muted-foreground">
+                      {[
+                        row.party_type === "business" ? "Business" : "Individual",
+                        row.contact_name,
+                        row.phone,
+                        row.email,
+                        row.city,
+                        row.vat_number ? `VAT ${row.vat_number}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-                  {isClient && !hideCommerce && flags.quotes_enabled && (
+                  {isClient && !hideCommerce && (
                     <Button
                       type="button"
                       size="sm"
@@ -193,7 +242,7 @@ export function PracticePartiesPage({
                       Quote
                     </Button>
                   )}
-                  {isClient && !hideCommerce && flags.invoices_enabled && (
+                  {isClient && !hideCommerce && (
                     <Button
                       type="button"
                       size="sm"
@@ -221,7 +270,7 @@ export function PracticePartiesPage({
                       </span>
                     </Button>
                   )}
-                  {!isClient && flags.projects_enabled && (
+                  {!isClient && (
                     <Button
                       type="button"
                       size="sm"

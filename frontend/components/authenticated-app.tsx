@@ -7,6 +7,7 @@ import { ProfileProvider } from "@/components/profile-provider";
 import { UploadQueueProvider } from "@/components/upload-queue-provider";
 import { UploadProgressToast } from "@/components/upload-progress-toast";
 import { Sidebar } from "@/components/sidebar";
+import { ModuleGate } from "@/components/module-gate";
 import { ModuleSubnav } from "@/components/module-subnav";
 import { GuestBanner } from "@/components/guest-banner";
 import {
@@ -45,7 +46,9 @@ export function AuthenticatedApp({ children }: { children: React.ReactNode }) {
                         <ModuleSubnav />
                       </Suspense>
                       <main className="min-h-0 min-w-0 flex-1 overflow-hidden">
-                        <WorkspaceZoom>{children}</WorkspaceZoom>
+                        <WorkspaceZoom>
+                          <ModuleGate>{children}</ModuleGate>
+                        </WorkspaceZoom>
                       </main>
                     </div>
                   </div>

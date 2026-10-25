@@ -13,14 +13,15 @@ const CHART_TYPE_KEY = "ledgerflow-workflow-chart-type";
 type ChartType = "grouped" | "stacked" | "line" | "area";
 
 const CHART_TYPES: { value: ChartType; label: string; hint: string }[] = [
-  { value: "line", label: "Line chart", hint: "Quotes, invoices, expenses and salaries" },
-  { value: "area", label: "Area chart", hint: "Filled trends" },
-  { value: "grouped", label: "Grouped bars", hint: "Side-by-side bars per month" },
-  { value: "stacked", label: "Stacked bars", hint: "Quotes, invoices, expenses and salaries stacked" },
+  { value: "line", label: "Line chart", hint: "Invoices, expenses, salaries, and a payments line" },
+  { value: "area", label: "Area chart", hint: "Filled trends, with a payments line" },
+  { value: "grouped", label: "Grouped bars", hint: "Side-by-side bars, with a payments line" },
+  { value: "stacked", label: "Stacked bars", hint: "Invoices, expenses and salaries stacked, with a payments line" },
 ];
 
+const PAYMENTS_COLOR = "hsl(140 100% 58%)";
+
 const SERIES = [
-  { key: "quotes" as const, label: "Quotes", color: "hsl(var(--neon-lime))" },
   { key: "invoices" as const, label: "Invoices", color: "hsl(var(--neon-magenta))" },
   { key: "expenses" as const, label: "Expenses", color: "hsl(var(--neon-amber))" },
   { key: "wages" as const, label: "Salaries", color: "hsl(var(--neon-cyan))" },
@@ -43,6 +44,10 @@ function valueOf(m: WorkflowOverviewPoint, key: (typeof SERIES)[number]["key"]):
   return num(m[key]);
 }
 
+function seriesTotal(m: WorkflowOverviewPoint): number {
+  return SERIES.reduce((sum, s) => sum + valueOf(m, s.key), 0);
+}
+
 type Layout = {
   w: number;
   h: number;
@@ -60,14 +65,10 @@ type Layout = {
 function buildLayout(data: WorkflowOverview, chartType: ChartType): Layout {
   const months = [...data.months].sort((a, b) => a.month_index - b.month_index);
   const values: number[] = [];
-  if (chartType === "stacked") {
-    for (const m of months) {
-      values.push(num(m.quotes) + num(m.invoices) + num(m.expenses) + num(m.wages));
-    }
-  } else {
-    for (const m of months) {
-      values.push(num(m.quotes), num(m.invoices), num(m.expenses), num(m.wages));
-    }
+  for (const m of months) {
+    if (chartType === "stacked") values.push(seriesTotal(m));
+    else for (const s of SERIES) values.push(valueOf(m, s.key));
+    values.push(num(m.payments));
   }
   const rawMax = Math.max(...values, 1);
   const max = rawMax * 1.12;
@@ -240,6 +241,49 @@ function StackedBars({ layout }: { layout: Layout }) {
   );
 }
 
+function PaymentsLine({ layout }: { layout: Layout }) {
+  const pts = layout.months.map((m, i) => {
+    const v = num(m.payments);
+    const x = layout.pad.l + i * layout.groupW + layout.groupW / 2;
+    const y = layout.pad.t + layout.innerH - (v / layout.max) * layout.innerH;
+    return { x, y, v, month: m.month, monthName: m.month_name };
+  });
+  if (!pts.length) return null;
+  let d = `M ${pts[0].x} ${pts[0].y}`;
+  for (let i = 1; i < pts.length; i++) d += ` L ${pts[i].x} ${pts[i].y}`;
+  return (
+    <g>
+      <path
+        d={d}
+        fill="none"
+        stroke={PAYMENTS_COLOR}
+        strokeWidth={8}
+        strokeOpacity={0.28}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <path
+        d={d}
+        fill="none"
+        stroke={PAYMENTS_COLOR}
+        strokeWidth={2.75}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      {pts.map((p) => (
+        <g key={`pay-${p.month}`}>
+          <circle cx={p.x} cy={p.y} r={p.v > 0 ? 6 : 2.5} fill={PAYMENTS_COLOR} opacity={0.28} />
+          <circle cx={p.x} cy={p.y} r={p.v > 0 ? 3.25 : 1.6} fill={PAYMENTS_COLOR}>
+            <title>
+              {layout.primaryLabel} · {p.monthName} · Payments: {formatMoney(p.v, layout.currency)}
+            </title>
+          </circle>
+        </g>
+      ))}
+    </g>
+  );
+}
+
 function pathForSeries(layout: Layout, key: (typeof SERIES)[number]["key"], closed: boolean): string {
   const pts = layout.months.map((m, i) => {
     const v = valueOf(m, key);
@@ -357,9 +401,7 @@ export function WorkflowOverviewChart() {
   const emptyShell =
     !loading &&
     data &&
-    data.months.every(
-      (m) => num(m.quotes) === 0 && num(m.invoices) === 0 && num(m.expenses) === 0 && num(m.wages) === 0
-    );
+    data.months.every((m) => seriesTotal(m) === 0 && num(m.payments) === 0);
 
   const yearButtons = useMemo(() => {
     if (!data) return [];
@@ -395,8 +437,8 @@ export function WorkflowOverviewChart() {
           </div>
         </div>
         <CardDescription className="pt-1">
-          Selected financial year · months left → right. Quotes, invoices, project expenses and
-          salaries as four separate series.
+          Selected financial year · months left → right. Invoices, project expenses and salaries,
+          with payments drawn as a bright line.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -444,7 +486,7 @@ export function WorkflowOverviewChart() {
 
         {emptyShell && (
           <p className="text-sm text-muted-foreground">
-            Empty year skeleton — no quotes, invoices, expenses or salaries yet for{" "}
+            Empty year skeleton — no invoices, expenses, salaries or payments yet for{" "}
             <strong className="text-foreground">{data?.primary_label}</strong>. Months still show
             left to right for the full financial year.
           </p>
@@ -462,6 +504,7 @@ export function WorkflowOverviewChart() {
               >
                 <ChartGrid layout={layout} />
                 <ChartBody layout={layout} chartType={chartType} />
+                <PaymentsLine layout={layout} />
               </svg>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -472,13 +515,20 @@ export function WorkflowOverviewChart() {
                     {s.label}
                   </span>
                 ))}
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="inline-block h-0.5 w-4 rounded-full"
+                    style={{ background: PAYMENTS_COLOR, boxShadow: `0 0 6px ${PAYMENTS_COLOR}` }}
+                  />
+                  Payments
+                </span>
               </div>
               {data && (
                 <p className="text-[11px] text-muted-foreground">
-                  Year totals · Quotes {formatMoney(num(data.totals.quotes), data.currency)} · Invoices{" "}
-                  {formatMoney(num(data.totals.invoices), data.currency)} · Expenses{" "}
+                  Year totals · Invoices {formatMoney(num(data.totals.invoices), data.currency)} · Expenses{" "}
                   {formatMoney(num(data.totals.expenses), data.currency)} · Salaries{" "}
-                  {formatMoney(num(data.totals.wages), data.currency)}
+                  {formatMoney(num(data.totals.wages), data.currency)} · Payments{" "}
+                  {formatMoney(num(data.totals.payments), data.currency)}
                 </p>
               )}
             </div>

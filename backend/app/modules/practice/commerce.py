@@ -479,6 +479,28 @@ def payment_invoice_ids(row: PracticeEntry) -> list[int]:
     return ids
 
 
+def filter_payment_invoice_ids(
+    requested: list[int],
+    *,
+    on_project: set[int],
+    already_linked: set[int],
+) -> list[int]:
+    """Invoices a receipt on a project file may name.
+
+    A new receipt can only name invoices on this file. Editing one can keep
+    an invoice that was later delinked, so the receipt stays allocated.
+    """
+    chosen: list[int] = []
+    for invoice_id in requested:
+        if invoice_id in chosen:
+            continue
+        if invoice_id in on_project or invoice_id in already_linked:
+            chosen.append(invoice_id)
+            continue
+        raise HTTPException(404, "Invoice not found on this project file")
+    return chosen
+
+
 def allocate_invoice_credits(
     invoice_amounts: dict[int, Decimal],
     payments: list[tuple[Decimal, list[int]]],
@@ -1329,6 +1351,85 @@ def duplicate_quote(
             copy.project_id,
             EntryType.QUOTE.value,
             f"Quote {copy.number}",
+            copy.title,
+            copy.amount,
+            document_id=copy.id,
+            occurred_on=copy.issued_on,
+        )
+    db.commit()
+    db.refresh(copy)
+    return _document_out(db, copy)
+
+
+@router.post("/invoices/{invoice_id}/duplicate", response_model=DocumentOut, status_code=201)
+def duplicate_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Copy an invoice into a new draft. Payments and the paid stamp stay on the original."""
+    require_feature(db, profile_id, "invoices")
+    invoice = (
+        db.query(PracticeDocument)
+        .filter(
+            PracticeDocument.id == invoice_id,
+            PracticeDocument.user_profile_id == profile_id,
+            PracticeDocument.kind == DocumentKind.INVOICE.value,
+        )
+        .first()
+    )
+    if not invoice:
+        raise HTTPException(404, "Invoice not found")
+    if not invoice.income_ledger_id:
+        raise HTTPException(400, "This invoice has no sales ledger to copy")
+    _ledger(db, profile_id, invoice.income_ledger_id, expect_type="income")
+    profile = db.get(UserProfile, profile_id)
+    copy = PracticeDocument(
+        user_profile_id=profile_id,
+        kind=DocumentKind.INVOICE.value,
+        number=take_number(db, profile_id, DocumentKind.INVOICE.value),
+        title=invoice.title,
+        amount=_money(invoice.amount),
+        issued_on=date.today(),
+        due_on=None,
+        party_id=invoice.party_id,
+        project_id=invoice.project_id,
+        income_ledger_id=invoice.income_ledger_id,
+        source_quote_id=None,
+        status=DocumentStatus.DRAFT.value,
+        notes=invoice.notes,
+        notes_json=getattr(invoice, "notes_json", None),
+        issuer_snapshot=_issuer_card(db, profile).model_dump() if profile else invoice.issuer_snapshot,
+        client_snapshot=_bill_to_snapshot(invoice),
+    )
+    db.add(copy)
+    db.flush()
+    tmpl = get_or_create_template(db, profile_id, "invoice")
+    settings = get_or_create_settings(db, profile_id)
+    if invoice.lines:
+        subtotal = _replace_lines(
+            db,
+            copy,
+            [
+                DocumentLineIn(
+                    item=getattr(ln, "item", "") or "",
+                    description=ln.description,
+                    quantity=ln.quantity,
+                    unit_price=ln.unit_price,
+                )
+                for ln in invoice.lines
+            ],
+        )
+    else:
+        subtotal = _money(invoice.subtotal or invoice.amount)
+    _stamp_money(copy, subtotal, tmpl, settings)
+    if copy.project_id:
+        _trail(
+            db,
+            profile_id,
+            copy.project_id,
+            EntryType.INVOICE.value,
+            f"Invoice {copy.number}",
             copy.title,
             copy.amount,
             document_id=copy.id,

@@ -1,4 +1,7 @@
-"""Per-workspace Practice feature switches. Independent — none requires another."""
+"""Per-workspace Flow module switches.
+
+Quotes, invoices, and projects are part of Work Flow. They are not separate switches.
+"""
 
 from __future__ import annotations
 
@@ -12,10 +15,11 @@ from app.modules.practice.models import PracticeSettings
 
 FeatureName = str
 
+# Older call sites still name quotes, invoices, and projects. Those belong to Work Flow.
 _FEATURE_ATTR = {
-    "quotes": "quotes_enabled",
-    "invoices": "invoices_enabled",
-    "projects": "projects_enabled",
+    "quotes": "work_flow_enabled",
+    "invoices": "work_flow_enabled",
+    "projects": "work_flow_enabled",
 }
 
 
@@ -32,6 +36,9 @@ def get_or_create_settings(db: Session, profile_id: int) -> PracticeSettings:
         quotes_enabled=True,
         invoices_enabled=True,
         projects_enabled=True,
+        ledger_flow_enabled=True,
+        work_flow_enabled=True,
+        cabinet_flow_enabled=True,
         vat_enabled=False,
         vat_rate=Decimal("15"),
         updated_at=datetime.utcnow(),
@@ -52,8 +59,7 @@ def is_enabled(db: Session, profile_id: int, feature: FeatureName) -> bool:
 def require_feature(db: Session, profile_id: int, feature: FeatureName) -> None:
     if is_enabled(db, profile_id, feature):
         return
-    label = feature.capitalize()
     raise HTTPException(
         403,
-        f"{label} is switched off for this workspace. Turn it on in Settings → Modules.",
+        "Work Flow is switched off for this workspace. Turn it on in Settings → Modules.",
     )

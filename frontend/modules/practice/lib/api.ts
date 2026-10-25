@@ -10,6 +10,7 @@ import type {
   PracticeDocument,
   PracticeIssuer,
   PracticeEntry,
+  CostingSheet,
   PracticeExpense,
   PracticeLedger,
   PracticeFlags,
@@ -24,6 +25,8 @@ import type {
   PracticeWage,
   ProjectStatement,
   ProjectWrite,
+  StaffLoan,
+  StaffLoanWrite,
   StaffRefund,
   StaffStatement,
   StaffWrite,
@@ -51,6 +54,32 @@ export const practiceApi = {
     if (calendarYear != null) q.set("calendar_year", String(calendarYear));
     const suffix = q.toString() ? `?${q}` : "";
     return apiRequest<WorkflowReport>(`/practice/reports${suffix}`);
+  },
+  reportsPdf: async (view: string, fyStartYear?: number, calendarYear?: number): Promise<Blob> => {
+    const token = getAuthToken();
+    const profileId = getStoredProfileId();
+    const q = new URLSearchParams();
+    q.set("view", view);
+    if (fyStartYear != null) q.set("fy_start_year", String(fyStartYear));
+    if (calendarYear != null) q.set("calendar_year", String(calendarYear));
+    const res = await fetch(`${API_BASE}/practice/reports/pdf?${q}`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        const body = await res.json();
+        detail = body.detail || detail;
+      } catch {
+        /* ignore */
+      }
+      throw new Error(typeof detail === "string" ? detail : "Could not export the report");
+    }
+    return res.blob();
   },
   ledgers: {
     list: (type?: "income" | "expense", includeArchived = false) => {
@@ -100,6 +129,26 @@ export const practiceApi = {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
+    uploadLogo: (id: number, file: File) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      return apiRequest<PracticeParty>(`/practice/parties/${id}/logo`, { method: "POST", body: fd });
+    },
+    deleteLogo: (id: number) =>
+      apiRequest<PracticeParty>(`/practice/parties/${id}/logo`, { method: "DELETE" }),
+    logoObjectUrl: async (id: number): Promise<string | null> => {
+      const token = getAuthToken();
+      const profileId = getStoredProfileId();
+      const res = await fetch(`${API_BASE}/practice/parties/${id}/logo`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      return URL.createObjectURL(await res.blob());
+    },
     statement: (id: number) =>
       apiRequest<SupplierStatement>(`/practice/parties/${id}/statement`),
     statementPdf: async (id: number): Promise<Blob> => {
@@ -142,6 +191,13 @@ export const practiceApi = {
         body: JSON.stringify(body),
       }),
     statement: (id: number) => apiRequest<StaffStatement>(`/practice/staff/${id}/statement`),
+    createLoan: (id: number, body: StaffLoanWrite) =>
+      apiRequest<StaffLoan>(`/practice/staff/${id}/loans`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    deleteLoan: (id: number, loanId: number) =>
+      apiRequest<void>(`/practice/staff/${id}/loans/${loanId}`, { method: "DELETE" }),
     refunds: () => apiRequest<StaffRefund[]>("/practice/staff/refunds"),
     uploadPhoto: (id: number, file: File) => {
       const fd = new FormData();
@@ -300,7 +356,69 @@ export const practiceApi = {
       }),
     deleteEntry: (id: number, entryId: number) =>
       apiRequest<void>(`/practice/projects/${id}/entries/${entryId}`, { method: "DELETE" }),
+    delinkEntry: (id: number, entryId: number) =>
+      apiRequest<void>(`/practice/projects/${id}/entries/${entryId}/delink`, { method: "POST" }),
     statement: (id: number) => apiRequest<ProjectStatement>(`/practice/projects/${id}/statement`),
+    createCosting: (id: number, body?: { title?: string; occurred_on?: string }) =>
+      apiRequest<CostingSheet>(`/practice/projects/${id}/costing`, {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
+      }),
+  },
+  costing: {
+    get: (id: number) => apiRequest<CostingSheet>(`/practice/costing/${id}`),
+    update: (
+      id: number,
+      body: {
+        title?: string;
+        notes?: string | null;
+        occurred_on?: string | null;
+        lines?: {
+          line_type: string;
+          description: string;
+          quantity: number;
+          rate: number;
+          markup_percent: number;
+          auto_group?: boolean;
+          rate_mode?: "custom" | "project" | null;
+          group_label?: string | null;
+          job_id?: number | null;
+          job_number?: string | null;
+        }[];
+      }
+    ) =>
+      apiRequest<CostingSheet>(`/practice/costing/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    addJobcard: (id: number, jobId: number) =>
+      apiRequest<CostingSheet>(`/practice/costing/${id}/jobcards`, {
+        method: "POST",
+        body: JSON.stringify({ job_id: jobId }),
+      }),
+    remove: (id: number) => apiRequest<void>(`/practice/costing/${id}`, { method: "DELETE" }),
+    pdf: async (id: number): Promise<Blob> => {
+      const token = getAuthToken();
+      const profileId = getStoredProfileId();
+      const res = await fetch(`${API_BASE}/practice/costing/${id}/pdf`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        let detail = res.statusText;
+        try {
+          const j = await res.json();
+          detail = j.detail || detail;
+        } catch {
+          /* ignore */
+        }
+        throw new Error(typeof detail === "string" ? detail : "Could not build the costing sheet");
+      }
+      return res.blob();
+    },
   },
   documents: {
     list: (kind?: DocumentKind, projectId?: number, partyId?: number) => {
@@ -416,6 +534,8 @@ export const practiceApi = {
       }),
     duplicateQuote: (quoteId: number) =>
       apiRequest<PracticeDocument>(`/practice/quotes/${quoteId}/duplicate`, { method: "POST" }),
+    duplicateInvoice: (invoiceId: number) =>
+      apiRequest<PracticeDocument>(`/practice/invoices/${invoiceId}/duplicate`, { method: "POST" }),
     uploadNoteImage: (file: File) => {
       const fd = new FormData();
       fd.append("file", file);

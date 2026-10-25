@@ -75,6 +75,13 @@ def migrate(engine) -> None:
             conn.execute(text("ALTER TABLE practice_entries ADD COLUMN expense_id INTEGER"))
         if "wage_id" not in cols:
             conn.execute(text("ALTER TABLE practice_entries ADD COLUMN wage_id INTEGER"))
+        if "costing_id" not in cols:
+            conn.execute(text("ALTER TABLE practice_entries ADD COLUMN costing_id INTEGER"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_entries_costing_id ON practice_entries (costing_id)"
+                )
+            )
         if _table_exists(conn, "practice_wages"):
             wcols = _columns(conn, "practice_wages")
             if "days" not in wcols:
@@ -111,6 +118,36 @@ def migrate(engine) -> None:
                         "ALTER TABLE practice_staff ADD COLUMN wage_period VARCHAR(20) NOT NULL DEFAULT 'week'"
                     )
                 )
+        if not _table_exists(conn, "practice_staff_loans"):
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE practice_staff_loans (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_profile_id INTEGER NOT NULL,
+                        staff_id INTEGER NOT NULL,
+                        amount NUMERIC(18, 2) NOT NULL,
+                        occurred_on DATE,
+                        notes TEXT,
+                        created_at DATETIME,
+                        FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id),
+                        FOREIGN KEY(staff_id) REFERENCES practice_staff(id)
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_staff_loans_user_profile_id "
+                    "ON practice_staff_loans (user_profile_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_staff_loans_staff_id "
+                    "ON practice_staff_loans (staff_id)"
+                )
+            )
         if _table_exists(conn, "practice_staff") and _table_exists(conn, "practice_staff_wage_history"):
             conn.execute(
                 text(
@@ -249,6 +286,8 @@ def migrate(engine) -> None:
                         "ALTER TABLE practice_parties ADD COLUMN business_registration_number VARCHAR(80)"
                     )
                 )
+            if "logo_path" not in pcols:
+                conn.execute(text("ALTER TABLE practice_parties ADD COLUMN logo_path VARCHAR(500)"))
 
         if _table_exists(conn, "practice_documents"):
             dcols = _columns(conn, "practice_documents")
@@ -334,6 +373,24 @@ def migrate(engine) -> None:
                 conn.execute(text("ALTER TABLE practice_settings ADD COLUMN issuer_json JSON"))
             if "product_markup_defaults" not in scols:
                 conn.execute(text("ALTER TABLE practice_settings ADD COLUMN product_markup_defaults JSON"))
+            if "ledger_flow_enabled" not in scols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_settings ADD COLUMN ledger_flow_enabled BOOLEAN NOT NULL DEFAULT 1"
+                    )
+                )
+            if "work_flow_enabled" not in scols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_settings ADD COLUMN work_flow_enabled BOOLEAN NOT NULL DEFAULT 1"
+                    )
+                )
+            if "cabinet_flow_enabled" not in scols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_settings ADD COLUMN cabinet_flow_enabled BOOLEAN NOT NULL DEFAULT 1"
+                    )
+                )
             added_shared_vat = False
             if "vat_enabled" not in scols:
                 conn.execute(
@@ -609,6 +666,27 @@ def _import_workflow_ledgers_tx(conn) -> None:
                 """
             )
         )
+    if _table_exists(conn, "practice_costing_lines"):
+        ccols = _columns(conn, "practice_costing_lines")
+        if "auto_group" not in ccols:
+            conn.execute(
+                text(
+                    "ALTER TABLE practice_costing_lines "
+                    "ADD COLUMN auto_group BOOLEAN NOT NULL DEFAULT 1"
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    UPDATE practice_costing_lines
+                    SET auto_group = 0
+                    WHERE group_label IS NOT NULL AND trim(group_label) != ''
+                    """
+                )
+            )
+        ccols = _columns(conn, "practice_costing_lines")
+        if "rate_mode" not in ccols:
+            conn.execute(text("ALTER TABLE practice_costing_lines ADD COLUMN rate_mode VARCHAR(20)"))
     conn.execute(
         text(
             "INSERT INTO practice_meta (key, value) VALUES ('workflow_ledgers_imported', '1')"

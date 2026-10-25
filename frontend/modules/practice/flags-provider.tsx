@@ -6,10 +6,25 @@ import { practiceApi } from "@/modules/practice/lib/api";
 import type { PracticeFlags } from "@/modules/practice/lib/types";
 
 const DEFAULT_FLAGS: PracticeFlags = {
-  quotes_enabled: true,
-  invoices_enabled: true,
-  projects_enabled: true,
+  ledger_flow_enabled: true,
+  work_flow_enabled: true,
+  cabinet_flow_enabled: true,
 };
+
+function withDefaults(next: Partial<PracticeFlags>): PracticeFlags {
+  return {
+    ledger_flow_enabled: next.ledger_flow_enabled ?? true,
+    work_flow_enabled: next.work_flow_enabled ?? true,
+    cabinet_flow_enabled: next.cabinet_flow_enabled ?? true,
+  };
+}
+
+export function isAppModuleEnabled(moduleId: string, flags: PracticeFlags): boolean {
+  if (moduleId === "ledger-flow") return flags.ledger_flow_enabled;
+  if (moduleId === "work-flow") return flags.work_flow_enabled;
+  if (moduleId === "cabinet-flow") return flags.cabinet_flow_enabled;
+  return true;
+}
 
 type Ctx = {
   flags: PracticeFlags;
@@ -34,7 +49,7 @@ export function ModuleFlagsProvider({ children }: { children: React.ReactNode })
   const refresh = React.useCallback(async () => {
     try {
       const next = await practiceApi.flags.get();
-      setFlags(next);
+      setFlags(withDefaults(next));
     } catch {
       /* API not ready — keep last known */
     } finally {
@@ -48,7 +63,7 @@ export function ModuleFlagsProvider({ children }: { children: React.ReactNode })
 
   const setFlag = React.useCallback(async (key: keyof PracticeFlags, value: boolean) => {
     const next = await practiceApi.flags.update({ [key]: value });
-    setFlags(next);
+    setFlags(withDefaults(next));
   }, []);
 
   return (

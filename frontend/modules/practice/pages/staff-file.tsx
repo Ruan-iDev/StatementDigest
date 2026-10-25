@@ -10,7 +10,84 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { practiceApi } from "@/modules/practice/lib/api";
 import { StaffFormModal } from "@/modules/practice/pages/staff-form";
-import type { PracticeStaff, StaffStatement, StaffWrite } from "@/modules/practice/lib/types";
+import { StaffLoanModal } from "@/modules/practice/pages/staff-loan";
+import type { PracticeStaff, PracticeWage, StaffLoan, StaffStatement, StaffWrite } from "@/modules/practice/lib/types";
+
+function moneyNum(value: string | number | null | undefined): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function wageDetail(w: PracticeWage): string {
+  return [
+    w.kind === "absence"
+      ? [
+          w.days != null && w.days !== "" ? `${formatWageDays(w.days)} days` : "Absent",
+          w.occurred_on ? `from ${formatDate(w.occurred_on)}` : null,
+          w.override_reason || null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : w.kind === "commission"
+        ? w.override_reason || "Daily wage override"
+        : w.days != null && w.days !== ""
+          ? `${formatWageDays(w.days)} days${
+              w.rate_amount != null && w.rate_amount !== "" ? ` × ${formatMoney(w.rate_amount)}/day` : ""
+            }`
+          : null,
+    w.ledger_name ? `ledger ${w.ledger_name}` : null,
+    w.kind !== "commission" && w.kind !== "absence" && (w.additions || []).length
+      ? `plus ${(w.additions || []).map((d) => d.description).join(", ")}`
+      : null,
+    w.kind !== "commission" && w.kind !== "absence" && (w.deductions || []).length
+      ? `less ${(w.deductions || []).map((d) => d.description).join(", ")}`
+      : null,
+    w.is_refund ? (w.refund_paid ? "Refund · paid" : "Refund") : null,
+    w.kind !== "commission" && w.kind !== "absence" ? w.notes || null : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+type StatementLine = {
+  key: string;
+  date: string | null;
+  sort: string;
+  title: string;
+  detail: string;
+  href: string | null;
+  wage: number | null;
+  loan: number | null;
+};
+
+function statementLines(wages: PracticeWage[], loans: StaffLoan[]): StatementLine[] {
+  const lines: StatementLine[] = [
+    ...wages.map((w) => ({
+      key: `wage-${w.id}`,
+      date: w.occurred_on,
+      sort: `${w.occurred_on || "0000-00-00"}-0-${String(w.id).padStart(8, "0")}`,
+      title: `${w.kind === "commission" ? "Commission · " : w.kind === "absence" ? "Absence · " : ""}${
+        w.project_name || "Project"
+      }`,
+      detail: wageDetail(w),
+      href: `/practice/file?id=${w.project_id}`,
+      wage: moneyNum(w.amount),
+      loan: null,
+    })),
+    ...loans.map((loan) => ({
+      key: `loan-${loan.id}`,
+      date: loan.occurred_on,
+      sort: `${loan.occurred_on || "0000-00-00"}-1-${String(loan.id).padStart(8, "0")}`,
+      title: "Staff loan",
+      detail: loan.notes || "",
+      href: null,
+      wage: null,
+      loan: moneyNum(loan.amount),
+    })),
+  ];
+  lines.sort((a, b) => a.sort.localeCompare(b.sort));
+  return lines;
+}
 
 export function PracticeStaffFilePage() {
   const search = useSearchParams();
@@ -19,6 +96,7 @@ export function PracticeStaffFilePage() {
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [loanOpen, setLoanOpen] = useState(false);
 
   const validId = Number.isFinite(id) && id > 0;
 
@@ -105,9 +183,14 @@ export function PracticeStaffFilePage() {
             </div>
           </div>
           {staff && (
-            <Button type="button" variant="outline" onClick={() => setEditOpen(true)}>
-              Edit details
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => setLoanOpen(true)}>
+                Staff loan
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setEditOpen(true)}>
+                Edit details
+              </Button>
+            </div>
           )}
         </div>
       </header>
@@ -248,72 +331,96 @@ export function PracticeStaffFilePage() {
         <CardHeader>
           <CardTitle>Wages paid</CardTitle>
           <CardDescription>
-            Oldest at the top. Daily wages keep the rate used that day. Commission and absences
-            (R0) also land here. Open a project to see the paper trail.
+            Oldest at the top. Wages stay in the Wages column. Staff loans stay in their own column
+            and are not wages. Open a project to see the paper trail.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2">
-          {!data || data.wages.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No wages yet. Add Wages from a project paper trail.
-            </p>
-          ) : (
-            data.wages.map((w) => (
-              <Link
-                key={w.id}
-                href={`/practice/file?id=${w.project_id}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-transparent px-1 py-2 text-sm hover:border-[hsl(var(--neon-cyan)/0.45)]"
-              >
-                <span className="min-w-0">
-                  <span className="font-medium">
-                    {w.kind === "commission" ? "Commission · " : w.kind === "absence" ? "Absence · " : ""}
-                    {w.project_name || "Project"}
-                  </span>
-                  <span className="block text-[11px] text-muted-foreground">
-                    {[
-                      w.occurred_on ? formatDate(w.occurred_on) : "No date",
-                      w.ledger_name ? `ledger ${w.ledger_name}` : null,
-                      w.kind === "absence"
-                        ? [
-                            w.days != null && w.days !== ""
-                              ? `${formatWageDays(w.days)} days`
-                              : "Absent",
-                            w.occurred_on ? `from ${formatDate(w.occurred_on)}` : null,
-                            w.override_reason || null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : w.kind === "commission"
-                          ? w.override_reason || "Daily wage override"
-                          : w.days != null && w.days !== ""
-                          ? `${formatWageDays(w.days)} days${
-                              w.rate_amount != null && w.rate_amount !== ""
-                                ? ` × ${formatMoney(w.rate_amount)}/day`
-                                : ""
-                            }`
-                          : null,
-                      w.kind !== "commission" && w.kind !== "absence" && (w.additions || []).length
-                        ? `plus ${(w.additions || []).map((d) => d.description).join(", ")}`
-                        : null,
-                      w.kind !== "commission" && w.kind !== "absence" && (w.deductions || []).length
-                        ? `less ${(w.deductions || []).map((d) => d.description).join(", ")}`
-                        : null,
-                      w.is_refund ? (w.refund_paid ? "Refund · paid" : "Refund") : null,
-                      w.kind !== "commission" && w.kind !== "absence" ? w.notes || null : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </span>
-                <span className="tabular-nums font-semibold">{formatMoney(w.amount)}</span>
-              </Link>
-            ))
-          )}
+        <CardContent>
+          {(() => {
+            const lines = statementLines(data?.wages || [], data?.loans || []);
+            if (!data || lines.length === 0) {
+              return (
+                <p className="text-sm text-muted-foreground">
+                  No wages or staff loans yet. Add wages from a project paper trail, or use Staff loan
+                  on this file.
+                </p>
+              );
+            }
+            const wageTotal = lines.reduce((sum, line) => sum + (line.wage ?? 0), 0);
+            const loanTotal = lines.reduce((sum, line) => sum + (line.loan ?? 0), 0);
+            return (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[36rem] border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                      <th className="px-1 py-2 font-medium">Date</th>
+                      <th className="px-1 py-2 font-medium">Detail</th>
+                      <th className="px-1 py-2 text-right font-medium">Wages</th>
+                      <th className="px-1 py-2 text-right font-medium">Staff loan</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((line) => (
+                      <tr key={line.key} className="border-b border-border/60 last:border-0">
+                        <td className="whitespace-nowrap px-1 py-2 align-top text-muted-foreground">
+                          {line.date ? formatDate(line.date) : "No date"}
+                        </td>
+                        <td className="min-w-0 px-1 py-2 align-top">
+                          {line.href ? (
+                            <Link href={line.href} className="font-medium hover:underline">
+                              {line.title}
+                            </Link>
+                          ) : (
+                            <span className="font-medium">{line.title}</span>
+                          )}
+                          {line.detail && (
+                            <span className="block text-[11px] text-muted-foreground">{line.detail}</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-1 py-2 text-right align-top font-semibold tabular-nums">
+                          {line.wage == null ? "—" : formatMoney(line.wage)}
+                        </td>
+                        <td className="whitespace-nowrap px-1 py-2 text-right align-top font-semibold tabular-nums">
+                          {line.loan == null ? "—" : formatMoney(line.loan)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-border">
+                      <td className="px-1 py-2 text-muted-foreground" colSpan={2}>
+                        Total
+                      </td>
+                      <td className="whitespace-nowrap px-1 py-2 text-right font-semibold tabular-nums">
+                        {formatMoney(wageTotal)}
+                      </td>
+                      <td className="whitespace-nowrap px-1 py-2 text-right font-semibold tabular-nums">
+                        {formatMoney(loanTotal)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
 
       {staff && (
         <StaffFormModal open={editOpen} initial={staff} onClose={() => setEditOpen(false)} onSave={save} />
+      )}
+      {staff && (
+        <StaffLoanModal
+          open={loanOpen}
+          staffId={staff.id}
+          staffName={staff.name}
+          onClose={() => setLoanOpen(false)}
+          onChanged={() => {
+            load().catch((e: unknown) =>
+              setError(e instanceof Error ? e.message : "Could not refresh the statement")
+            );
+          }}
+        />
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { practiceApi } from "@/modules/practice/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,12 +9,17 @@ import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import type { PartyKind, PartyType, PartyWrite, PracticeParty } from "@/modules/practice/lib/types";
 
+export type PartyLogoChange = {
+  file: File | null;
+  remove: boolean;
+};
+
 type Props = {
   open: boolean;
   kind: PartyKind;
   initial?: PracticeParty | null;
   onClose: () => void;
-  onSave: (body: PartyWrite) => Promise<void>;
+  onSave: (body: PartyWrite, logo?: PartyLogoChange) => Promise<void>;
 };
 
 const empty: PartyWrite = {
@@ -38,6 +44,9 @@ export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) 
   const [form, setForm] = useState<PartyWrite>(empty);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [removeLogo, setRemoveLogo] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -61,8 +70,20 @@ export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) 
     } else {
       setForm(empty);
     }
+    setLogoFile(null);
+    setRemoveLogo(false);
+    setPreview(null);
     setError(null);
-  }, [open, initial]);
+    if (open && kind === "supplier" && initial?.has_logo) {
+      let live = true;
+      practiceApi.parties.logoObjectUrl(initial.id).then((url) => {
+        if (live) setPreview(url);
+      });
+      return () => {
+        live = false;
+      };
+    }
+  }, [open, initial, kind]);
 
   function set<K extends keyof PartyWrite>(key: K, value: PartyWrite[K]) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -74,7 +95,10 @@ export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) 
     try {
       setError(null);
       const clean = { ...form, name: form.name.trim() };
-      await onSave(clean);
+      await onSave(
+        clean,
+        kind === "supplier" ? { file: logoFile, remove: removeLogo && !logoFile } : undefined
+      );
       onClose();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not save");
@@ -95,6 +119,51 @@ export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) 
       className="max-w-2xl"
     >
       <div className="grid gap-3 sm:grid-cols-2">
+        {kind === "supplier" && (
+          <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-white">
+              {preview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={preview} alt="" className="h-full w-full object-contain" />
+              ) : (
+                <span className="text-[10px] text-muted-foreground">Logo</span>
+              )}
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Label>Logo</Label>
+              <Input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setLogoFile(file);
+                  setRemoveLogo(false);
+                  if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
+                  setPreview(URL.createObjectURL(file));
+                }}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Shown to the left of the name in the Suppliers library. PNG, JPG or WEBP, up to 3 MB.
+              </p>
+              {(preview || initial?.has_logo) && !removeLogo && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setLogoFile(null);
+                    setRemoveLogo(true);
+                    if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview);
+                    setPreview(null);
+                  }}
+                >
+                  Remove logo
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="space-y-1.5">
           <Label>Type</Label>
           <Select

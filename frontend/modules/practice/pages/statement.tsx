@@ -9,8 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { captureElementToPages, pagesToPdf } from "@/modules/practice/lib/capture-pages";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
-import { FeatureOffPage } from "@/modules/practice/pages/disabled";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
 import {
   expenseQuantityLabel,
@@ -655,7 +653,6 @@ function CostingSheet({
 }
 
 export function PracticeStatementPage() {
-  const { flags, ready } = useModuleFlags();
   const search = useSearchParams();
   const id = Number(search.get("id") || "");
   const [data, setData] = useState<ProjectStatement | null>(null);
@@ -673,7 +670,6 @@ export function PracticeStatementPage() {
   const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!ready || !flags.projects_enabled) return;
     if (!Number.isFinite(id) || id <= 0) {
       setError("Open a project statement from the project file.");
       return;
@@ -714,11 +710,7 @@ export function PracticeStatementPage() {
         return null;
       });
     };
-  }, [id, ready, flags.projects_enabled]);
-
-  if (ready && !flags.projects_enabled) {
-    return <FeatureOffPage title="Projects" />;
-  }
+  }, [id]);
 
   if (!data) {
     return (

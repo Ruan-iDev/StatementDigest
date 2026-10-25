@@ -16,7 +16,8 @@ export type EntryType =
   | "payment"
   | "meeting"
   | "wage"
-  | "travel";
+  | "travel"
+  | "costing";
 
 export type DocumentKind = "quote" | "invoice" | "rfq";
 
@@ -58,9 +59,9 @@ export function documentStatusLabel(status: string | null | undefined): string {
 }
 
 export type PracticeFlags = {
-  quotes_enabled: boolean;
-  invoices_enabled: boolean;
-  projects_enabled: boolean;
+  ledger_flow_enabled: boolean;
+  work_flow_enabled: boolean;
+  cabinet_flow_enabled: boolean;
 };
 
 export type PracticeParty = {
@@ -81,6 +82,7 @@ export type PracticeParty = {
   vat_number: string | null;
   business_registration_number: string | null;
   notes: string | null;
+  has_logo?: boolean;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
@@ -101,7 +103,52 @@ export type PracticeEntry = {
   travel_id?: number | null;
   occurred_on: string | null;
   occurred_time: string | null;
+  costing_id?: number | null;
   created_at: string;
+};
+
+export type CostingLine = {
+  id: number;
+  sort_order: number;
+  line_type: string;
+  description: string;
+  quantity: string | number;
+  rate: string | number;
+  markup_percent: string | number;
+  auto_group?: boolean;
+  rate_mode?: "custom" | "project" | null;
+  group_label: string | null;
+  job_id: number | null;
+  job_number: string | null;
+  cost: string | number;
+  total: string | number;
+  profit: string | number;
+};
+
+export type CostingGroup = {
+  label: string | null;
+  cost: string | number;
+  total: string | number;
+  profit: string | number;
+};
+
+export type CostingSheet = {
+  id: number;
+  project_id: number;
+  project_name: string | null;
+  client_id: number | null;
+  client_name: string | null;
+  number: string;
+  title: string;
+  notes: string | null;
+  occurred_on: string | null;
+  lines: CostingLine[];
+  groups: CostingGroup[];
+  cost: string | number;
+  total: string | number;
+  profit: string | number;
+  created_at: string;
+  updated_at: string;
 };
 
 export type PracticeProject = {
@@ -163,6 +210,7 @@ export type WorkflowOverviewPoint = {
   invoices: string | number;
   expenses: string | number;
   wages?: string | number;
+  payments?: string | number;
 };
 
 export type WorkflowOverview = {
@@ -743,9 +791,25 @@ export type StaffWageHistory = {
   created_at: string;
 };
 
+export type StaffLoan = {
+  id: number;
+  staff_id: number;
+  amount: string | number;
+  occurred_on: string | null;
+  notes: string | null;
+  created_at: string;
+};
+
+export type StaffLoanWrite = {
+  amount: number;
+  occurred_on?: string | null;
+  notes?: string | null;
+};
+
 export type StaffStatement = {
   staff: PracticeStaff;
   wages: PracticeWage[];
+  loans?: StaffLoan[];
   wage_history?: StaffWageHistory[];
   refunds?: StaffRefund[];
   totals: { spent: string; count: number };

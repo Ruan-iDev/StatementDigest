@@ -12,8 +12,6 @@ import { TypeaheadSelect } from "@/components/ui/typeahead-select";
 import { Card, CardContent } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
-import { FeatureOffPage } from "@/modules/practice/pages/disabled";
 import { ClientPicker, partyToCard, tradingAsLine } from "@/modules/practice/pages/client-picker";
 import { ProductItemField } from "@/modules/practice/pages/product-item-field";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
@@ -213,7 +211,6 @@ function AddressBlock({
 export function PracticeDocumentEditorPage() {
   const router = useRouter();
   const search = useSearchParams();
-  const { flags, ready } = useModuleFlags();
   const kind = parseDocumentKind(search.get("kind"));
   const existingId = Number(search.get("id") || "") || null;
   const partyIdParam = Number(search.get("party_id") || "") || null;
@@ -221,7 +218,6 @@ export function PracticeDocumentEditorPage() {
   const sourceQuoteId = Number(search.get("source_quote_id") || "") || null;
 
   const isRfq = kind === "rfq";
-  const enabled = isRfq ? true : kind === "quote" ? flags.quotes_enabled : flags.invoices_enabled;
   const label = documentKindLabel(kind);
 
   const [number, setNumber] = useState("");
@@ -275,7 +271,6 @@ export function PracticeDocumentEditorPage() {
   const totalIncl = vatEnabled ? subtotal + vatAmount : subtotal;
 
   useEffect(() => {
-    if (!ready || !enabled) return;
     let cancelled = false;
     async function boot() {
       try {
@@ -379,7 +374,7 @@ export function PracticeDocumentEditorPage() {
     return () => {
       cancelled = true;
     };
-  }, [ready, enabled, existingId, kind, partyIdParam, projectIdParam, sourceQuoteId]);
+  }, [existingId, kind, partyIdParam, projectIdParam, sourceQuoteId]);
 
   useEffect(() => {
     return () => {
@@ -393,7 +388,6 @@ export function PracticeDocumentEditorPage() {
   }, []);
 
   useEffect(() => {
-    if (!ready || !enabled) return;
     async function pullIssuer() {
       try {
         const brand = await practiceApi.branding.get();
@@ -417,7 +411,7 @@ export function PracticeDocumentEditorPage() {
     const onFocus = () => void pullIssuer();
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [ready, enabled]);
+  }, []);
 
   useEffect(() => {
     if (!draggingId) return;
@@ -486,10 +480,6 @@ export function PracticeDocumentEditorPage() {
       document.body.style.cursor = prevCursor;
     };
   }, [draggingId]);
-
-  if (ready && !enabled) {
-    return <FeatureOffPage title={`${label}s`} />;
-  }
 
   function setLine(index: number, patch: Partial<DocumentLine>) {
     setLines((rows) => rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
@@ -686,18 +676,21 @@ export function PracticeDocumentEditorPage() {
     return documentEditorHref({ kind, id, from: search.get("from") });
   }
 
-  async function duplicateQuote() {
-    if (kind !== "quote") return;
+  async function duplicateDocument() {
+    if (kind !== "quote" && kind !== "invoice") return;
     const sourceId = await save({ stay: true });
     if (!sourceId) return;
     setBusy(true);
     try {
       setError(null);
-      const copy = await practiceApi.documents.duplicateQuote(sourceId);
+      const copy =
+        kind === "invoice"
+          ? await practiceApi.documents.duplicateInvoice(sourceId)
+          : await practiceApi.documents.duplicateQuote(sourceId);
       allowLeave.current = true;
       router.push(documentHref(copy.id));
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Could not duplicate quote");
+      setError(e instanceof Error ? e.message : "Could not duplicate");
     } finally {
       setBusy(false);
     }
@@ -733,11 +726,11 @@ export function PracticeDocumentEditorPage() {
           Back
         </Link>
         <div className="flex flex-wrap gap-2">
-          {kind === "quote" && (savedId || existingId) && (
+          {(kind === "quote" || kind === "invoice") && (savedId || existingId) && (
             <Button
               type="button"
               variant="outline"
-              onClick={() => void duplicateQuote()}
+              onClick={() => void duplicateDocument()}
               disabled={busy || !loaded}
             >
               Duplicate

@@ -632,7 +632,7 @@ export function PracticeConfigurationPage() {
       </div>
       {focus && (
         <p className="text-xs text-muted-foreground">
-          Opened from Settings → Modules ({focus}). Scroll to that template above.
+          Showing the {focus} template. Scroll to it above.
         </p>
       )}
       </>

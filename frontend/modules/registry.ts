@@ -1,22 +1,28 @@
 import type { LucideIcon } from "lucide-react";
 import {
   Archive,
+  Blocks,
   BookOpen,
   Boxes,
+  Eraser,
   FileBarChart,
   FileText,
   ClipboardList,
   FolderOpen,
+  HardDrive,
   Package,
+  Palette,
   Receipt,
-  Settings,
+  Settings2,
+  SlidersHorizontal,
   Upload,
+  UserRound,
   ListTodo,
   Users,
   Building2,
   Contact,
-  Settings2,
   Workflow,
+  Zap,
 } from "lucide-react";
 import { practiceManifest } from "@/modules/practice/manifest";
 
@@ -31,7 +37,7 @@ export type ModuleNavItem = {
   match?: string;
 };
 
-export type AppModuleId = "ledger-flow" | "work-flow" | "cabinet-flow";
+export type AppModuleId = "ledger-flow" | "work-flow" | "cabinet-flow" | "settings";
 
 export type AppModule = {
   id: AppModuleId;
@@ -61,7 +67,7 @@ export const LEDGER_FLOW: AppModule = {
   id: "ledger-flow",
   name: "Ledger Flow",
   subtitle: "Accounting",
-  description: "Statements, transactions, reporting, and setup.",
+  description: "Statements, transactions, reporting, ledgers, and rules.",
   href: "/",
   accent: "violet",
   icon: BookOpen,
@@ -85,11 +91,64 @@ export const LEDGER_FLOW: AppModule = {
       accent: "lime",
     },
     {
-      href: "/settings",
-      label: "Settings",
-      icon: Settings,
+      href: "/ledgers",
+      label: "Ledgers",
+      icon: BookOpen,
+      accent: "lime",
+    },
+    {
+      href: "/rules",
+      label: "Rules",
+      icon: Zap,
+      accent: "magenta",
+    },
+    {
+      href: "/settings/wipe",
+      label: "Wipe",
+      icon: Eraser,
+      accent: "amber",
+    },
+  ],
+};
+
+export const SETTINGS: AppModule = {
+  id: "settings",
+  name: "Settings",
+  subtitle: "App",
+  description: "Profile, look, modules, and the database on this PC.",
+  href: "/settings",
+  accent: "magenta",
+  icon: Settings2,
+  items: [
+    {
+      href: "/profiles",
+      label: "My Profile",
+      icon: UserRound,
       accent: "violet",
-      match: "/settings",
+    },
+    {
+      href: "/settings/data",
+      label: "Database",
+      icon: HardDrive,
+      accent: "lime",
+    },
+    {
+      href: "/settings/preferences",
+      label: "Preferences",
+      icon: SlidersHorizontal,
+      accent: "amber",
+    },
+    {
+      href: "/settings/modules",
+      label: "Modules",
+      icon: Blocks,
+      accent: "cyan",
+    },
+    {
+      href: "/settings/appearance",
+      label: "Appearance",
+      icon: Palette,
+      accent: "magenta",
     },
   ],
 };
@@ -203,9 +262,14 @@ export const CABINET_FLOW: AppModule = {
   ],
 };
 
-export const APP_MODULES: AppModule[] = [LEDGER_FLOW, WORK_FLOW, CABINET_FLOW];
+export const APP_MODULES: AppModule[] = [LEDGER_FLOW, WORK_FLOW, CABINET_FLOW, SETTINGS];
 
-const LEDGER_NESTED = ["/profiles", "/ledgers", "/rules", "/bank-profiles"];
+/** App-wide settings. Wipe stays on Ledger Flow even though its URL is under /settings. */
+export function isSettingsPath(pathname: string): boolean {
+  if (pathname === "/profiles" || pathname.startsWith("/profiles/")) return true;
+  if (pathname === "/settings/wipe" || pathname.startsWith("/settings/wipe/")) return false;
+  return pathname === "/settings" || pathname.startsWith("/settings/");
+}
 
 export function isWorkFlowPath(pathname: string): boolean {
   return pathname === "/practice" || pathname.startsWith("/practice/");
@@ -217,12 +281,14 @@ export function isCabinetFlowPath(pathname: string): boolean {
 
 export function isFlowPath(pathname: string): boolean {
   if (pathname === "/terms" || pathname.startsWith("/terms/")) return false;
+  if (isSettingsPath(pathname)) return false;
   if (isWorkFlowPath(pathname)) return false;
   if (isCabinetFlowPath(pathname)) return false;
   return true;
 }
 
 export function moduleForPath(pathname: string): AppModule | null {
+  if (isSettingsPath(pathname)) return SETTINGS;
   if (isCabinetFlowPath(pathname)) return CABINET_FLOW;
   if (isWorkFlowPath(pathname)) return WORK_FLOW;
   if (isFlowPath(pathname)) return LEDGER_FLOW;
@@ -231,13 +297,6 @@ export function moduleForPath(pathname: string): AppModule | null {
 
 export function itemIsActive(item: ModuleNavItem, pathname: string): boolean {
   const base = item.match || item.href;
-  if (item.href === "/settings" || base === "/settings") {
-    return (
-      pathname === "/settings" ||
-      pathname.startsWith("/settings/") ||
-      LEDGER_NESTED.some((p) => pathname === p || pathname.startsWith(p + "/"))
-    );
-  }
   if (item.href === "/practice/projects" || base === "/practice/projects") {
     return (
       pathname === "/practice/projects" ||

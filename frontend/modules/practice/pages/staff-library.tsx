@@ -19,6 +19,7 @@ import {
 } from "@/modules/practice/lib/types";
 import { CopiedRefundDateNote, RefundPaidDate } from "@/modules/practice/pages/refund-paid-date";
 import { StaffFormModal } from "@/modules/practice/pages/staff-form";
+import { StaffLoanModal } from "@/modules/practice/pages/staff-loan";
 
 function todayIso(): string {
   const d = new Date();
@@ -77,6 +78,7 @@ export function PracticeStaffLibraryPage() {
   const [error, setError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PracticeStaff | null>(null);
+  const [loanStaff, setLoanStaff] = useState<PracticeStaff | null>(null);
   const [refundsOpen, setRefundsOpen] = useState(false);
   const [refundRows, setRefundRows] = useState<StaffRefund[]>([]);
   const [refundsLoading, setRefundsLoading] = useState(false);
@@ -259,6 +261,14 @@ export function PracticeStaffLibraryPage() {
                     type="button"
                     size="sm"
                     variant="outline"
+                    onClick={() => setLoanStaff(row)}
+                  >
+                    Staff loan
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
                     onClick={() => {
                       setEditing(row);
                       setFormOpen(true);
@@ -281,6 +291,13 @@ export function PracticeStaffLibraryPage() {
         initial={editing}
         onClose={() => setFormOpen(false)}
         onSave={save}
+      />
+
+      <StaffLoanModal
+        open={loanStaff != null}
+        staffId={loanStaff?.id ?? null}
+        staffName={loanStaff?.name || ""}
+        onClose={() => setLoanStaff(null)}
       />
 
       <StaffRefundsModal

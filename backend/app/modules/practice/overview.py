@@ -83,6 +83,7 @@ def build_workflow_overview(
     invoices = [Decimal("0")] * 12
     expenses = [Decimal("0")] * 12
     wages = [Decimal("0")] * 12
+    payments = [Decimal("0")] * 12
 
     docs = (
         db.query(PracticeDocument)
@@ -104,6 +105,14 @@ def build_workflow_overview(
     wage_rows = (
         db.query(PracticeWage)
         .filter(PracticeWage.user_profile_id == profile.id)
+        .all()
+    )
+    pay_rows = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.user_profile_id == profile.id,
+            PracticeEntry.entry_type == EntryType.PAYMENT.value,
+        )
         .all()
     )
 
@@ -137,6 +146,9 @@ def build_workflow_overview(
     for row in wage_rows:
         bucket(_wage_date(row), row.amount, wages)
 
+    for row in pay_rows:
+        bucket(_payment_date(row), row.amount, payments)
+
     months = [
         WorkflowOverviewPoint(
             month_index=i,
@@ -147,6 +159,7 @@ def build_workflow_overview(
             invoices=quantize_money(invoices[i]),
             expenses=quantize_money(expenses[i]),
             wages=quantize_money(wages[i]),
+            payments=quantize_money(payments[i]),
         )
         for i, (yy, mm) in enumerate(month_keys)
     ]
@@ -178,6 +191,7 @@ def build_workflow_overview(
             invoices=quantize_money(sum(invoices, Decimal("0"))),
             expenses=quantize_money(sum(expenses, Decimal("0"))),
             wages=quantize_money(sum(wages, Decimal("0"))),
+            payments=quantize_money(sum(payments, Decimal("0"))),
             net=quantize_money(
                 sum(invoices, Decimal("0")) - sum(expenses, Decimal("0")) - sum(wages, Decimal("0"))
             ),

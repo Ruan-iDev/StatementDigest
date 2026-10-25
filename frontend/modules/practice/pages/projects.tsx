@@ -10,8 +10,6 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
-import { FeatureOffPage } from "@/modules/practice/pages/disabled";
 import { ProjectFileGrid } from "@/modules/practice/pages/project-file-grid";
 import type { PracticeParty, PracticeProject } from "@/modules/practice/lib/types";
 
@@ -27,7 +25,6 @@ export function PracticeProjectsPage({
   blurb?: string;
 } = {}) {
   const router = useRouter();
-  const { flags, ready } = useModuleFlags();
   const [rows, setRows] = useState<PracticeProject[]>([]);
   const [clients, setClients] = useState<PracticeParty[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -48,13 +45,8 @@ export function PracticeProjectsPage({
   }
 
   useEffect(() => {
-    if (!ready || !flags.projects_enabled) return;
     load().catch((e: unknown) => setError(e instanceof Error ? e.message : "Failed to load"));
-  }, [ready, flags.projects_enabled]);
-
-  if (ready && !flags.projects_enabled) {
-    return <FeatureOffPage title="Projects" />;
-  }
+  }, []);
 
   function openNew() {
     setName("");

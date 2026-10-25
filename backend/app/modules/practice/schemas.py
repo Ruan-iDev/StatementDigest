@@ -87,6 +87,7 @@ class PartyOut(ORMModel):
     vat_number: Optional[str] = None
     business_registration_number: Optional[str] = None
     notes: Optional[str] = None
+    has_logo: bool = False
     is_archived: bool
     created_at: datetime
     updated_at: datetime
@@ -159,6 +160,7 @@ class EntryOut(ORMModel):
     travel_id: Optional[int] = None
     occurred_on: Optional[date] = None
     occurred_time: Optional[str] = None
+    costing_id: Optional[int] = None
     created_at: datetime
 
 
@@ -223,6 +225,7 @@ class WorkflowOverviewPoint(BaseModel):
     invoices: Decimal = Decimal("0")
     expenses: Decimal = Decimal("0")
     wages: Decimal = Decimal("0")
+    payments: Decimal = Decimal("0")
 
 
 class WorkflowOverviewOut(BaseModel):
@@ -356,15 +359,15 @@ class WorkflowReportOut(BaseModel):
 
 
 class FeatureFlagsOut(BaseModel):
-    quotes_enabled: bool
-    invoices_enabled: bool
-    projects_enabled: bool
+    ledger_flow_enabled: bool
+    work_flow_enabled: bool
+    cabinet_flow_enabled: bool
 
 
 class FeatureFlagsUpdate(BaseModel):
-    quotes_enabled: Optional[bool] = None
-    invoices_enabled: Optional[bool] = None
-    projects_enabled: Optional[bool] = None
+    ledger_flow_enabled: Optional[bool] = None
+    work_flow_enabled: Optional[bool] = None
+    cabinet_flow_enabled: Optional[bool] = None
 
 
 class DocumentLineIn(BaseModel):
@@ -832,6 +835,21 @@ class StaffOut(ORMModel):
     updated_at: datetime
 
 
+class StaffLoanCreate(BaseModel):
+    amount: Decimal
+    occurred_on: Optional[date] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class StaffLoanOut(ORMModel):
+    id: int
+    staff_id: int
+    amount: Decimal
+    occurred_on: Optional[date] = None
+    notes: Optional[str] = None
+    created_at: datetime
+
+
 class StaffWageHistoryOut(ORMModel):
     id: int
     staff_id: int
@@ -935,6 +953,7 @@ class SupplierSpendTotals(BaseModel):
 class StaffStatementOut(BaseModel):
     staff: StaffOut
     wages: list[WageOut] = Field(default_factory=list)
+    loans: list[StaffLoanOut] = Field(default_factory=list)
     wage_history: list[StaffWageHistoryOut] = Field(default_factory=list)
     refunds: list[StaffRefundOut] = Field(default_factory=list)
     totals: SupplierSpendTotals
@@ -967,4 +986,77 @@ class ProjectStatementOut(BaseModel):
     totals: StatementTotals
     currency: str = "ZAR"
     has_logo: bool = False
+
+
+class CostingLineIn(BaseModel):
+    line_type: str = Field(default="Material", max_length=40)
+    description: str = Field(default="", max_length=2000)
+    quantity: Decimal = Decimal("1")
+    rate: Decimal = Decimal("0")
+    markup_percent: Decimal = Decimal("0")
+    auto_group: bool = True
+    rate_mode: Optional[str] = Field(default=None, max_length=20)
+    group_label: Optional[str] = Field(default=None, max_length=80)
+    job_id: Optional[int] = None
+    job_number: Optional[str] = Field(default=None, max_length=20)
+
+
+class CostingCreate(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=240)
+    occurred_on: Optional[date] = None
+
+
+class CostingUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=240)
+    notes: Optional[str] = None
+    occurred_on: Optional[date] = None
+    lines: Optional[list[CostingLineIn]] = None
+
+
+class CostingJobIn(BaseModel):
+    job_id: int
+
+
+class CostingLineOut(ORMModel):
+    id: int
+    sort_order: int
+    line_type: str
+    description: str
+    quantity: Decimal
+    rate: Decimal
+    markup_percent: Decimal
+    auto_group: bool = True
+    rate_mode: Optional[str] = None
+    group_label: Optional[str] = None
+    job_id: Optional[int] = None
+    job_number: Optional[str] = None
+    cost: Decimal
+    total: Decimal
+    profit: Decimal
+
+
+class CostingGroupOut(BaseModel):
+    label: Optional[str] = None
+    cost: Decimal
+    total: Decimal
+    profit: Decimal
+
+
+class CostingSheetOut(ORMModel):
+    id: int
+    project_id: int
+    project_name: Optional[str] = None
+    client_id: Optional[int] = None
+    client_name: Optional[str] = None
+    number: str
+    title: str
+    notes: Optional[str] = None
+    occurred_on: Optional[date] = None
+    lines: list[CostingLineOut] = Field(default_factory=list)
+    groups: list[CostingGroupOut] = Field(default_factory=list)
+    cost: Decimal
+    total: Decimal
+    profit: Decimal
+    created_at: datetime
+    updated_at: datetime
     company_name: Optional[str] = None

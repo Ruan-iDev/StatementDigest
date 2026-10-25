@@ -23,6 +23,7 @@ from app.modules.practice.models import (
     PracticeLedger,
     PracticeProject,
     PracticeStaff,
+    PracticeStaffLoan,
     PracticeStaffWageHistory,
     PracticeTravel,
     PracticeWage,
@@ -30,6 +31,8 @@ from app.modules.practice.models import (
 from app.modules.practice.refunds import assert_refund_staff, merge_refund, wage_refund_staff_id
 from app.modules.practice.schemas import (
     StaffCreate,
+    StaffLoanCreate,
+    StaffLoanOut,
     StaffOut,
     StaffRefundOut,
     StaffStatementOut,
@@ -736,13 +739,93 @@ def staff_statement(
     outs = [_wage_out(db, w) for w in wages]
     paid = sum((_money(w.amount) for w in wages), Decimal("0.00"))
     history = _list_wage_history(db, profile_id, row.id)
+    loans = _list_staff_loans(db, profile_id, row.id)
     return StaffStatementOut(
         staff=_staff_out(row, db),
         wages=outs,
+        loans=loans,
         wage_history=history,
         refunds=_staff_refunds(db, profile_id, row.id),
         totals=SupplierSpendTotals(spent=_money(paid), count=len(outs)),
     )
+
+
+def _loan_out(row: PracticeStaffLoan) -> StaffLoanOut:
+    return StaffLoanOut(
+        id=row.id,
+        staff_id=row.staff_id,
+        amount=_money(row.amount),
+        occurred_on=row.occurred_on,
+        notes=row.notes,
+        created_at=row.created_at,
+    )
+
+
+def _list_staff_loans(db: Session, profile_id: int, staff_id: int) -> list[StaffLoanOut]:
+    rows = (
+        db.query(PracticeStaffLoan)
+        .filter(
+            PracticeStaffLoan.user_profile_id == profile_id,
+            PracticeStaffLoan.staff_id == staff_id,
+        )
+        .order_by(PracticeStaffLoan.occurred_on.asc(), PracticeStaffLoan.id.asc())
+        .all()
+    )
+    return [_loan_out(row) for row in rows]
+
+
+def _get_staff_loan(db: Session, profile_id: int, staff_id: int, loan_id: int) -> PracticeStaffLoan:
+    row = (
+        db.query(PracticeStaffLoan)
+        .filter(
+            PracticeStaffLoan.id == loan_id,
+            PracticeStaffLoan.staff_id == staff_id,
+            PracticeStaffLoan.user_profile_id == profile_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(404, "Staff loan not found")
+    return row
+
+
+@router.post("/staff/{staff_id}/loans", response_model=StaffLoanOut, status_code=201)
+def create_staff_loan(
+    staff_id: int,
+    body: StaffLoanCreate,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Record money lent to this person. Does not change wages or project expenses."""
+    staff = _get_staff(db, profile_id, staff_id)
+    amount = _money(body.amount)
+    if amount <= 0:
+        raise HTTPException(400, "Staff loan amount must be greater than zero")
+    row = PracticeStaffLoan(
+        user_profile_id=profile_id,
+        staff_id=staff.id,
+        amount=amount,
+        occurred_on=body.occurred_on or date.today(),
+        notes=_blank(body.notes),
+        created_at=datetime.utcnow(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _loan_out(row)
+
+
+@router.delete("/staff/{staff_id}/loans/{loan_id}", status_code=204)
+def delete_staff_loan(
+    staff_id: int,
+    loan_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    _get_staff(db, profile_id, staff_id)
+    row = _get_staff_loan(db, profile_id, staff_id, loan_id)
+    db.delete(row)
+    db.commit()
 
 
 def _staff_refunds(db: Session, profile_id: int, staff_id: int | None) -> list[StaffRefundOut]:

@@ -5,11 +5,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Moon,
+  Settings2,
   Sun,
   Sparkles,
   ScrollText,
   LogOut,
-  Settings2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
@@ -18,6 +18,7 @@ import { useProfile } from "@/components/profile-provider";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { TrialBadge } from "@/components/trial-gate";
+import { isAppModuleEnabled, useModuleFlags } from "@/modules/practice/flags-provider";
 import { APP_MODULES, moduleForPath } from "@/modules/registry";
 
 const ACCENT_DOT: Record<string, string> = {
@@ -41,6 +42,7 @@ export function Sidebar() {
   const { theme, toggle } = useTheme();
   const { active, profiles, requestSwitchProfile } = useProfile();
   const { username, logout, isGuest } = useAuth();
+  const { flags } = useModuleFlags();
   const [unallocatedCount, setUnallocatedCount] = useState(0);
 
   const refreshUnallocated = useCallback(async () => {
@@ -106,7 +108,7 @@ export function Sidebar() {
         </div>
       )}
       <nav className="flex-1 space-y-1 p-2.5">
-        {APP_MODULES.map((mod) => {
+        {APP_MODULES.filter((mod) => mod.id !== "settings" && isAppModuleEnabled(mod.id, flags)).map((mod) => {
           const current = moduleForPath(pathname);
           const navActive = current?.id === mod.id;
           const Icon = mod.icon;
@@ -149,13 +151,13 @@ export function Sidebar() {
         <Link
           href="/settings"
           className={cn(
-            "flex w-full items-center gap-2 rounded-xl border border-transparent px-2.5 py-2 text-sm transition-all",
-            pathname === "/settings" || pathname.startsWith("/settings/")
-              ? "border-[hsl(var(--neon-violet)/0.55)] bg-[hsl(var(--neon-violet)/0.12)] text-foreground shadow-[0_0_12px_hsl(var(--neon-violet)/0.2)]"
-              : "text-muted-foreground hover:border-[hsl(var(--neon-violet)/0.35)] hover:bg-[hsl(var(--neon-violet)/0.08)] hover:text-foreground"
+            "inline-flex h-8 w-full items-center justify-start gap-2 rounded-xl px-2.5 text-xs font-medium transition-colors",
+            moduleForPath(pathname)?.id === "settings"
+              ? "bg-accent text-accent-foreground"
+              : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
           )}
         >
-          <Settings2 className="h-4 w-4 shrink-0" />
+          <Settings2 className="h-4 w-4" />
           Settings
         </Link>
         <Button

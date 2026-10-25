@@ -13,7 +13,6 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
 import { tradingAsLine } from "@/modules/practice/pages/client-picker";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
 import { InvoiceBatchBar, InvoiceCheck } from "@/modules/practice/pages/invoice-batch";
@@ -41,7 +40,6 @@ function todayIso(): string {
 }
 
 export function PracticeClientFilePage() {
-  const { flags, ready } = useModuleFlags();
   const router = useRouter();
   const search = useSearchParams();
   const id = Number(search.get("id") || "");
@@ -76,7 +74,6 @@ export function PracticeClientFilePage() {
     id: ClientFileTab;
     label: string;
     count: number;
-    enabled: boolean;
     icon: typeof FileText;
     active: string;
     iconOn: string;
@@ -86,7 +83,6 @@ export function PracticeClientFilePage() {
       id: "quotes",
       label: "Quotes",
       count: quotes.length,
-      enabled: flags.quotes_enabled,
       icon: FileText,
       active:
         "bg-[hsl(var(--neon-lime)/0.14)] text-foreground shadow-[inset_0_-3px_0_hsl(var(--neon-lime))]",
@@ -97,7 +93,6 @@ export function PracticeClientFilePage() {
       id: "invoices",
       label: "Invoices",
       count: invoices.length,
-      enabled: flags.invoices_enabled,
       icon: Receipt,
       active:
         "bg-[hsl(var(--neon-magenta)/0.14)] text-foreground shadow-[inset_0_-3px_0_hsl(var(--neon-magenta))]",
@@ -108,7 +103,6 @@ export function PracticeClientFilePage() {
       id: "projects",
       label: "Projects",
       count: projects.length,
-      enabled: flags.projects_enabled,
       icon: FolderOpen,
       active:
         "bg-[hsl(var(--neon-cyan)/0.14)] text-foreground shadow-[inset_0_-3px_0_hsl(var(--neon-cyan))]",
@@ -123,9 +117,9 @@ export function PracticeClientFilePage() {
     if (!validId) return;
     const [party, quoteList, invoiceList, projectList] = await Promise.all([
       practiceApi.parties.get(id),
-      flags.quotes_enabled ? practiceApi.documents.list("quote", undefined, id) : Promise.resolve([]),
-      flags.invoices_enabled ? practiceApi.documents.list("invoice", undefined, id) : Promise.resolve([]),
-      flags.projects_enabled ? practiceApi.projects.list(false, id) : Promise.resolve([]),
+      practiceApi.documents.list("quote", undefined, id),
+      practiceApi.documents.list("invoice", undefined, id),
+      practiceApi.projects.list(false, id),
     ]);
     if (party.kind !== "client") {
       setError("This file is for clients.");
@@ -144,9 +138,9 @@ export function PracticeClientFilePage() {
   }
 
   useEffect(() => {
-    if (!ready || !validId) return;
+    if (!validId) return;
     load().catch((e: unknown) => setError(e instanceof Error ? e.message : "Failed to open client file"));
-  }, [id, validId, ready, flags.quotes_enabled, flags.invoices_enabled, flags.projects_enabled]);
+  }, [id, validId]);
 
   async function duplicateQuote(quoteId: number) {
     setDuplicatingId(quoteId);
@@ -156,6 +150,19 @@ export function PracticeClientFilePage() {
       router.push(documentEditorHref({ kind: "quote", id: copy.id, from: clientFileHref(id, "quotes") }));
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not duplicate quote");
+    } finally {
+      setDuplicatingId(null);
+    }
+  }
+
+  async function duplicateInvoice(invoiceId: number) {
+    setDuplicatingId(invoiceId);
+    try {
+      setError(null);
+      const copy = await practiceApi.documents.duplicateInvoice(invoiceId);
+      router.push(documentEditorHref({ kind: "invoice", id: copy.id, from: clientFileHref(id, "invoices") }));
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not duplicate invoice");
     } finally {
       setDuplicatingId(null);
     }
@@ -383,13 +390,7 @@ export function PracticeClientFilePage() {
         </tbody>
       </table>
 
-      {tab === "quotes" && !flags.quotes_enabled && (
-        <p className="text-sm text-muted-foreground">
-          Quotes are off. Turn them on in Settings → Modules.
-        </p>
-      )}
-
-      {tab === "quotes" && flags.quotes_enabled && (
+      {tab === "quotes" && (
         <section className="space-y-2">
           <div className="flex justify-end">
             <Button
@@ -450,7 +451,7 @@ export function PracticeClientFilePage() {
                         <Printer className="mr-1 h-3.5 w-3.5" />
                         {printingId === row.id ? "Opening…" : "Print preview"}
                       </Button>
-                      {flags.invoices_enabled && row.status !== "invoiced" && (
+                      {row.status !== "invoiced" && (
                         <Button
                           type="button"
                           size="sm"
@@ -469,13 +470,7 @@ export function PracticeClientFilePage() {
         </section>
       )}
 
-      {tab === "invoices" && !flags.invoices_enabled && (
-        <p className="text-sm text-muted-foreground">
-          Invoices are off. Turn them on in Settings → Modules.
-        </p>
-      )}
-
-      {tab === "invoices" && flags.invoices_enabled && (
+      {tab === "invoices" && (
         <section className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <InvoiceBatchBar
@@ -548,6 +543,15 @@ export function PracticeClientFilePage() {
                       </span>
                     )}
                     <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={duplicatingId === row.id}
+                        onClick={() => void duplicateInvoice(row.id)}
+                      >
+                        {duplicatingId === row.id ? "Copying…" : "Duplicate"}
+                      </Button>
                       {row.status !== "void" && (row.status !== "paid" || invoiceBalanceOf(row) > 0.004) && (
                         <Button
                           type="button"
@@ -577,13 +581,7 @@ export function PracticeClientFilePage() {
         </section>
       )}
 
-      {tab === "projects" && !flags.projects_enabled && (
-        <p className="text-sm text-muted-foreground">
-          Projects are off. Turn them on in Settings → Modules.
-        </p>
-      )}
-
-      {tab === "projects" && flags.projects_enabled && (
+      {tab === "projects" && (
         <section className="space-y-2">
           <div className="flex justify-end">
             <Button type="button" size="sm" onClick={() => void newProject()}>

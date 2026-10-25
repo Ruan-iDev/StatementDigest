@@ -5,21 +5,26 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date, datetime
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import case, or_
 from sqlalchemy.orm import Session
 
+from app.config import DATA_DIR, ensure_data_dirs
 from app.database import get_db
 from app.deps import get_active_profile, get_active_profile_id
 from app.models import UserProfile
 from app.modules.practice.manifest import MANIFEST
 from app.modules.practice.commerce import (
+    filter_payment_invoice_ids,
     payment_invoice_ids,
     router as commerce_router,
     sync_payment_invoices,
 )
 from app.modules.practice.staff import router as staff_router
+from app.modules.practice.costing import router as costing_router
 from app.modules.practice.ledgers import get_practice_ledger, router as ledgers_router
 from app.modules.practice.products import router as products_router
 from app.modules.practice.templates import router as templates_router
@@ -28,6 +33,7 @@ from app.modules.practice.models import (
     DocumentKind,
     EntryType,
     PartyKind,
+    PracticeCostingSheet,
     PracticeDocument,
     PracticeEntry,
     PracticeExpense,
@@ -39,6 +45,8 @@ from app.modules.practice.models import (
     ProjectStatus,
 )
 from app.modules.practice.overview import build_workflow_overview, build_workflow_report
+from app.modules.practice.report_pdf import workflow_report_pdf
+from app.modules.practice.templates import resolve_issuer
 from app.modules.practice.schemas import (
     EntryCreate,
     EntryOut,
@@ -63,6 +71,7 @@ router.include_router(commerce_router)
 router.include_router(staff_router)
 router.include_router(products_router)
 router.include_router(ledgers_router)
+router.include_router(costing_router)
 
 _PARTY_KINDS = {k.value for k in PartyKind}
 _PROJECT_STATUSES = {s.value for s in ProjectStatus}
@@ -72,11 +81,39 @@ _USER_ENTRY_TYPES = {
     EntryType.PAYMENT.value,
     EntryType.MEETING.value,
 }
+_DOCUMENT_LINK_TYPES = {
+    EntryType.QUOTE.value,
+    EntryType.INVOICE.value,
+    EntryType.RFQ.value,
+}
 _ALL_ENTRY_TYPES = {e.value for e in EntryType}
+_ALLOWED_LOGO = {".png", ".jpg", ".jpeg", ".webp"}
+_MAX_LOGO = 3 * 1024 * 1024
 
 
 def _party_out(row: PracticeParty) -> PartyOut:
-    return PartyOut.model_validate(row)
+    data = PartyOut.model_validate(row)
+    data.has_logo = bool(getattr(row, "logo_path", None))
+    return data
+
+
+def _party_logo_file(rel: str | None) -> Path | None:
+    if not rel or "practice_party_logos" not in rel.replace("\\", "/"):
+        return None
+    path = Path(rel)
+    if not path.is_absolute():
+        path = DATA_DIR / rel
+    return path if path.is_file() else None
+
+
+def _delete_party_logo(rel: str | None) -> None:
+    path = _party_logo_file(rel)
+    if not path:
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def _clean_checklist(raw) -> list[dict]:
@@ -202,7 +239,12 @@ def _add_entry(
 
 
 def _invoices_on_project(
-    db: Session, profile_id: int, project_id: int, ids: list[int]
+    db: Session,
+    profile_id: int,
+    project_id: int,
+    ids: list[int],
+    *,
+    already_linked: list[int] | None = None,
 ) -> list[PracticeDocument]:
     if not ids:
         return []
@@ -218,16 +260,21 @@ def _invoices_on_project(
         .filter(
             PracticeDocument.id.in_(uniq),
             PracticeDocument.user_profile_id == profile_id,
-            PracticeDocument.project_id == project_id,
             PracticeDocument.kind == DocumentKind.INVOICE.value,
         )
         .all()
     )
     by_id = {row.id: row for row in rows}
-    missing = [invoice_id for invoice_id in uniq if invoice_id not in by_id]
+    on_project = {row.id for row in rows if row.project_id == project_id}
+    chosen = filter_payment_invoice_ids(
+        uniq,
+        on_project=on_project,
+        already_linked=set(already_linked or []),
+    )
+    missing = [invoice_id for invoice_id in chosen if invoice_id not in by_id]
     if missing:
         raise HTTPException(404, "Invoice not found on this project file")
-    return [by_id[invoice_id] for invoice_id in uniq]
+    return [by_id[invoice_id] for invoice_id in chosen]
 
 
 def _entry_count(db: Session, profile_id: int, project_id: int) -> int:
@@ -309,6 +356,42 @@ def practice_reports(
     )
 
 
+_REPORT_VIEWS = {"workflow", "ledgers", "pl", "projects"}
+
+
+@router.get("/reports/pdf")
+def practice_reports_pdf(
+    view: str = Query(default="workflow"),
+    fy_start_year: int | None = Query(default=None),
+    calendar_year: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+    profile: UserProfile = Depends(get_active_profile),
+):
+    require_feature(db, profile.id, "projects")
+    if view not in _REPORT_VIEWS:
+        raise HTTPException(400, "Unknown report")
+    report = build_workflow_report(
+        db,
+        profile,
+        fy_start_year=fy_start_year,
+        calendar_year=calendar_year,
+    )
+    issuer = resolve_issuer(db, profile)
+    company = (issuer.trading_name or issuer.name or profile.name or "").strip() or None
+    pdf = workflow_report_pdf(report, view, company=company)
+    names = {
+        "workflow": "workflow",
+        "ledgers": "ledgers",
+        "pl": "profit-and-loss",
+        "projects": "by-project",
+    }
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="work-flow-{names[view]}.pdf"'},
+    )
+
+
 @router.get("/flags", response_model=FeatureFlagsOut)
 def get_flags(
     db: Session = Depends(get_db),
@@ -316,9 +399,9 @@ def get_flags(
 ):
     row = get_or_create_settings(db, profile_id)
     return FeatureFlagsOut(
-        quotes_enabled=row.quotes_enabled,
-        invoices_enabled=row.invoices_enabled,
-        projects_enabled=row.projects_enabled,
+        ledger_flow_enabled=row.ledger_flow_enabled,
+        work_flow_enabled=row.work_flow_enabled,
+        cabinet_flow_enabled=row.cabinet_flow_enabled,
     )
 
 
@@ -337,9 +420,9 @@ def update_flags(
     db.commit()
     db.refresh(row)
     return FeatureFlagsOut(
-        quotes_enabled=row.quotes_enabled,
-        invoices_enabled=row.invoices_enabled,
-        projects_enabled=row.projects_enabled,
+        ledger_flow_enabled=row.ledger_flow_enabled,
+        work_flow_enabled=row.work_flow_enabled,
+        cabinet_flow_enabled=row.cabinet_flow_enabled,
     )
 
 
@@ -437,6 +520,72 @@ def update_party(
         data["name"] = data["name"].strip()
     for key, value in data.items():
         setattr(row, key, value)
+    row.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(row)
+    return _party_out(row)
+
+
+@router.get("/parties/{party_id}/logo")
+def get_party_logo(
+    party_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _get_party(db, profile_id, party_id)
+    path = _party_logo_file(row.logo_path)
+    if not path:
+        raise HTTPException(404, "No supplier logo yet")
+    media = "image/png"
+    suf = path.suffix.lower()
+    if suf in (".jpg", ".jpeg"):
+        media = "image/jpeg"
+    elif suf == ".webp":
+        media = "image/webp"
+    return FileResponse(path, media_type=media, filename=path.name)
+
+
+@router.post("/parties/{party_id}/logo", response_model=PartyOut)
+async def upload_party_logo(
+    party_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _get_party(db, profile_id, party_id)
+    if row.kind != PartyKind.SUPPLIER.value:
+        raise HTTPException(400, "Logos are for suppliers")
+    filename = file.filename or "logo.png"
+    ext = Path(filename).suffix.lower()
+    if ext not in _ALLOWED_LOGO:
+        raise HTTPException(400, "Logo must be PNG, JPG, or WEBP")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Empty file")
+    if len(raw) > _MAX_LOGO:
+        raise HTTPException(400, "Logo must be 3 MB or smaller")
+    _delete_party_logo(row.logo_path)
+    ensure_data_dirs()
+    rel = f"practice_party_logos/{profile_id}_{row.id}_{datetime.utcnow().strftime('%H%M%S')}{ext}"
+    dest = DATA_DIR / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(raw)
+    row.logo_path = rel
+    row.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(row)
+    return _party_out(row)
+
+
+@router.delete("/parties/{party_id}/logo", response_model=PartyOut)
+def delete_party_logo(
+    party_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _get_party(db, profile_id, party_id)
+    _delete_party_logo(row.logo_path)
+    row.logo_path = None
     row.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(row)
@@ -666,7 +815,9 @@ def update_entry(
         single = data.get("document_id", row.document_id)
         if single is not None and single not in ids:
             ids.insert(0, single)
-        invoices = _invoices_on_project(db, profile_id, project_id, ids)
+        invoices = _invoices_on_project(
+            db, profile_id, project_id, ids, already_linked=old_invoice_ids
+        )
         ids = [inv.id for inv in invoices]
         data["document_ids"] = ids or None
         data["document_id"] = ids[0] if ids else None
@@ -712,9 +863,21 @@ def delete_entry(
     wage_id = row.wage_id
     expense_id = row.expense_id
     travel_id = getattr(row, "travel_id", None)
+    costing_id = getattr(row, "costing_id", None)
     payment_ids = payment_invoice_ids(row) if row.entry_type == EntryType.PAYMENT.value else []
     db.delete(row)
     db.flush()
+    if costing_id:
+        sheet = (
+            db.query(PracticeCostingSheet)
+            .filter(
+                PracticeCostingSheet.id == costing_id,
+                PracticeCostingSheet.user_profile_id == profile_id,
+            )
+            .first()
+        )
+        if sheet:
+            db.delete(sheet)
     if payment_ids:
         sync_payment_invoices(db, profile_id, payment_ids)
     if wage_id:
@@ -743,6 +906,59 @@ def delete_entry(
         )
         if travel:
             db.delete(travel)
+    project.updated_at = datetime.utcnow()
+    db.commit()
+    return None
+
+
+@router.post("/projects/{project_id}/entries/{entry_id}/delink", status_code=204)
+def delink_entry(
+    project_id: int,
+    entry_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Take a quote, invoice, or RFQ off this paper trail. The document stays."""
+    require_feature(db, profile_id, "projects")
+    project = _get_project(db, profile_id, project_id)
+    row = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.id == entry_id,
+            PracticeEntry.project_id == project_id,
+            PracticeEntry.user_profile_id == profile_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(404, "Trail entry not found")
+    if row.entry_type not in _DOCUMENT_LINK_TYPES or not row.document_id:
+        raise HTTPException(400, "Only a quote, invoice, or RFQ on the paper trail can be delinked")
+    doc = (
+        db.query(PracticeDocument)
+        .filter(
+            PracticeDocument.id == row.document_id,
+            PracticeDocument.user_profile_id == profile_id,
+        )
+        .first()
+    )
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    links = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.user_profile_id == profile_id,
+            PracticeEntry.project_id == project_id,
+            PracticeEntry.document_id == doc.id,
+            PracticeEntry.entry_type.in_(_DOCUMENT_LINK_TYPES),
+        )
+        .all()
+    )
+    for link in links:
+        db.delete(link)
+    if doc.project_id == project_id:
+        doc.project_id = None
+        doc.updated_at = datetime.utcnow()
     project.updated_at = datetime.utcnow()
     db.commit()
     return None

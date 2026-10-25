@@ -9,8 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
-import { FeatureOffPage } from "@/modules/practice/pages/disabled";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
 import { InvoiceBatchBar, InvoiceCheck } from "@/modules/practice/pages/invoice-batch";
 import {
@@ -28,8 +26,6 @@ type Props = {
 
 export function PracticeDocumentsPage({ kind }: Props) {
   const router = useRouter();
-  const { flags, ready } = useModuleFlags();
-  const enabled = kind === "quote" ? flags.quotes_enabled : flags.invoices_enabled;
   const title = kind === "quote" ? "Quotes" : "Invoices";
   const accent = kind === "quote" ? "text-[hsl(var(--neon-lime))]" : "text-[hsl(var(--neon-magenta))]";
 
@@ -56,9 +52,8 @@ export function PracticeDocumentsPage({ kind }: Props) {
   }
 
   useEffect(() => {
-    if (!ready || !enabled) return;
     load().catch((e: unknown) => setError(e instanceof Error ? e.message : "Failed to load"));
-  }, [kind, ready, enabled]);
+  }, [kind]);
 
   useEffect(() => {
     setSelected(new Set());
@@ -104,14 +99,17 @@ export function PracticeDocumentsPage({ kind }: Props) {
     }
   }
 
-  async function duplicateQuote(id: number) {
+  async function duplicateRow(id: number) {
     setDuplicatingId(id);
     try {
       setError(null);
-      const copy = await practiceApi.documents.duplicateQuote(id);
-      router.push(documentEditorHref({ kind: "quote", id: copy.id, from: listFrom }));
+      const copy =
+        kind === "invoice"
+          ? await practiceApi.documents.duplicateInvoice(id)
+          : await practiceApi.documents.duplicateQuote(id);
+      router.push(documentEditorHref({ kind, id: copy.id, from: listFrom }));
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Could not duplicate quote");
+      setError(e instanceof Error ? e.message : "Could not duplicate");
     } finally {
       setDuplicatingId(null);
     }
@@ -160,18 +158,18 @@ export function PracticeDocumentsPage({ kind }: Props) {
               </span>
             )}
             <div className="flex flex-wrap justify-end gap-2">
-              {kind === "quote" && (
+              {(kind === "quote" || kind === "invoice") && (
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   disabled={duplicatingId === row.id}
-                  onClick={() => void duplicateQuote(row.id)}
+                  onClick={() => void duplicateRow(row.id)}
                 >
                   {duplicatingId === row.id ? "Copying…" : "Duplicate"}
                 </Button>
               )}
-              {kind === "quote" && flags.invoices_enabled && row.status !== "invoiced" && (
+              {kind === "quote" && row.status !== "invoiced" && (
                 <Button
                   type="button"
                   size="sm"
@@ -196,10 +194,6 @@ export function PracticeDocumentsPage({ kind }: Props) {
         </CardContent>
       </Card>
     );
-  }
-
-  if (ready && !enabled) {
-    return <FeatureOffPage title={title} />;
   }
 
   return (

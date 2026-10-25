@@ -17,8 +17,8 @@ export function FeatureOffPage({ title }: { title: string }) {
         <CardHeader>
           <CardTitle>{title} is switched off</CardTitle>
           <CardDescription>
-            This workspace has {title.toLowerCase()} disabled. Existing records stay in the
-            database.
+            {title} is hidden for this workspace. Turn it back on in Settings → Modules. Existing
+            records stay in the database.
           </CardDescription>
         </CardHeader>
         <CardContent>

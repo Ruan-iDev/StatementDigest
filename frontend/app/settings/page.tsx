@@ -1,8 +1,16 @@
 "use client";
 
-import { BookOpen, Zap, UserRound, SlidersHorizontal, Blocks, Palette, Eraser, HardDrive } from "lucide-react";
 import { HubTile } from "@/components/hub-tile";
 import { useProfileOptional } from "@/components/profile-provider";
+import { SETTINGS } from "@/modules/registry";
+
+const BLURB: Record<string, string> = {
+  "/profiles": "Personal details and switch workspaces (never mixed).",
+  "/settings/data": "Where data lives on this PC. Backup and restore when you move devices.",
+  "/settings/preferences": "Financial year start and default currency — local only.",
+  "/settings/modules": "Show or hide Ledger Flow, Work Flow, and Cabinet Flow for this workspace.",
+  "/settings/appearance": "Theme pack and light / dark. The whole app follows your choice.",
+};
 
 export default function SettingsPage() {
   const active = useProfileOptional()?.active;
@@ -10,13 +18,12 @@ export default function SettingsPage() {
   return (
     <div className="space-y-8">
       <header className="space-y-1">
-        <p className="text-xs font-medium uppercase tracking-[0.2em] text-[hsl(var(--neon-violet))]">
-          Setup
+        <p className="text-xs font-medium uppercase tracking-[0.2em] text-[hsl(var(--neon-magenta))]">
+          Module · Settings
         </p>
         <h1 className="page-title">Settings</h1>
         <p className="page-subtitle max-w-xl">
-          App-wide setup for this PC — profile, look, modules, and the local database. Ledger Flow
-          account lists stay here too.
+          Profile, look, modules, and the database on this PC. These apply to every module.
           {active ? (
             <>
               {" "}
@@ -27,62 +34,16 @@ export default function SettingsPage() {
       </header>
 
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        <HubTile
-          href="/profiles"
-          title="My Profile"
-          description="Personal details and switch workspaces (never mixed)."
-          icon={UserRound}
-          accent="violet"
-        />
-        <HubTile
-          href="/settings/data"
-          title="Database"
-          description="Where data lives on this PC. Backup and restore when you move devices."
-          icon={HardDrive}
-          accent="lime"
-        />
-        <HubTile
-          href="/ledgers"
-          title="Ledger Account Management"
-          description="Create, archive, and budget the accounts you categorise into."
-          icon={BookOpen}
-          accent="lime"
-        />
-        <HubTile
-          href="/rules"
-          title="Rule Management"
-          description="Auto-strip recurring merchants into the right ledger."
-          icon={Zap}
-          accent="magenta"
-        />
-        <HubTile
-          href="/settings/preferences"
-          title="Preferences"
-          description="Financial year start and default currency — local only."
-          icon={SlidersHorizontal}
-          accent="amber"
-        />
-        <HubTile
-          href="/settings/modules"
-          title="Modules"
-          description="Turn Quotes, Invoices, and Projects on or off for this workspace."
-          icon={Blocks}
-          accent="cyan"
-        />
-        <HubTile
-          href="/settings/appearance"
-          title="Appearance"
-          description="Theme pack and light / dark. The whole app follows your choice."
-          icon={Palette}
-          accent="magenta"
-        />
-        <HubTile
-          href="/settings/wipe"
-          title="Wipe transactions"
-          description="Permanently delete imported transactions for a year or month. Does not touch Work Flow."
-          icon={Eraser}
-          accent="amber"
-        />
+        {SETTINGS.items.map((item) => (
+          <HubTile
+            key={item.href}
+            href={item.href}
+            title={item.label}
+            description={BLURB[item.href] ?? item.label}
+            icon={item.icon}
+            accent={item.accent}
+          />
+        ))}
       </div>
     </div>
   );

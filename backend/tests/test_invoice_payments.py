@@ -2,7 +2,14 @@
 
 from decimal import Decimal
 
-from app.modules.practice.commerce import allocate_invoice_credits, invoice_is_settled
+import pytest
+from fastapi import HTTPException
+
+from app.modules.practice.commerce import (
+    allocate_invoice_credits,
+    filter_payment_invoice_ids,
+    invoice_is_settled,
+)
 
 
 def test_part_payment_does_not_settle_the_invoice():
@@ -57,3 +64,13 @@ def test_overpay_on_one_invoice_does_not_spill_onto_another():
 def test_zero_receipt_does_not_settle():
     assert not invoice_is_settled(Decimal("0.00"), Decimal("0.00"))
     assert not invoice_is_settled(Decimal("10.00"), Decimal("0.00"))
+
+
+def test_new_receipt_can_only_name_invoices_on_the_file():
+    assert filter_payment_invoice_ids([2, 2], on_project={2}, already_linked=set()) == [2]
+    with pytest.raises(HTTPException):
+        filter_payment_invoice_ids([9], on_project={2}, already_linked=set())
+
+
+def test_editing_a_receipt_keeps_an_invoice_delinked_from_the_file():
+    assert filter_payment_invoice_ids([9, 2], on_project={2}, already_linked={9}) == [9, 2]

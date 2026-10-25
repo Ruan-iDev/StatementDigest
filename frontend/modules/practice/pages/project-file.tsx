@@ -16,8 +16,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
-import { FeatureOffPage } from "@/modules/practice/pages/disabled";
 import { ClientPicker } from "@/modules/practice/pages/client-picker";
 import {
   clientFileHref,
@@ -63,6 +61,7 @@ const ENTRY_LABEL: Record<EntryType, string> = {
   meeting: "Meeting",
   wage: "Wages",
   travel: "Travel",
+  costing: "Costing",
 };
 
 const ENTRY_TILE: Partial<Record<EntryType, string>> = {
@@ -78,13 +77,15 @@ const ENTRY_TILE: Partial<Record<EntryType, string>> = {
     "font-bold border-[hsl(24_82%_40%/0.55)] bg-[hsl(24_82%_40%/0.18)] text-[hsl(24_82%_36%)] dark:border-[hsl(28_95%_58%/0.5)] dark:bg-[hsl(28_90%_50%/0.22)] dark:text-[hsl(28_95%_62%)]",
   travel:
     "font-bold border-[hsl(var(--neon-cyan)/0.5)] bg-[hsl(var(--neon-cyan)/0.18)] text-[hsl(var(--neon-cyan))]",
+  costing:
+    "font-bold border-[hsl(48_90%_42%/0.55)] bg-[hsl(48_90%_48%/0.28)] text-[hsl(42_72%_28%)] dark:border-[hsl(48_95%_58%/0.5)] dark:bg-[hsl(48_90%_52%/0.22)] dark:text-[hsl(48_95%_64%)]",
   note:
     "font-bold border-[hsl(48_90%_42%/0.55)] bg-[hsl(48_90%_48%/0.28)] text-[hsl(42_72%_28%)] dark:border-[hsl(48_95%_58%/0.5)] dark:bg-[hsl(48_90%_52%/0.22)] dark:text-[hsl(48_95%_64%)]",
   meeting:
     "font-bold border-[hsl(48_90%_42%/0.55)] bg-[hsl(48_90%_48%/0.28)] text-[hsl(42_72%_28%)] dark:border-[hsl(48_95%_58%/0.5)] dark:bg-[hsl(48_90%_52%/0.22)] dark:text-[hsl(48_95%_64%)]",
 };
 
-type AddKind = "note" | "quote" | "invoice" | "rfq" | "expense" | "payment" | "meeting" | "wage" | "travel";
+type AddKind = "note" | "quote" | "invoice" | "rfq" | "expense" | "payment" | "meeting" | "wage" | "travel" | "costing";
 
 type WageLineDraft = { description: string; amount: string };
 
@@ -539,6 +540,17 @@ function isEditableTrail(entry: PracticeEntry): boolean {
   );
 }
 
+function isDocumentTrail(entry: { entry_type: string; document_id?: number | null }): boolean {
+  return (
+    entry.document_id != null &&
+    (entry.entry_type === "quote" || entry.entry_type === "invoice" || entry.entry_type === "rfq")
+  );
+}
+
+function isCostingTrail(entry: { entry_type: string; costing_id?: number | null }): boolean {
+  return entry.entry_type === "costing" && entry.costing_id != null;
+}
+
 function trailOldestFirst(entries: PracticeEntry[]): PracticeEntry[] {
   const opened = entries.filter(isOpenedMarker);
   const rest = entries.filter((e) => !isOpenedMarker(e));
@@ -552,7 +564,6 @@ function trailOldestFirst(entries: PracticeEntry[]): PracticeEntry[] {
 }
 
 export function PracticeProjectFilePage() {
-  const { flags, ready } = useModuleFlags();
   const router = useRouter();
   const search = useSearchParams();
   const id = Number(search.get("id") || "");
@@ -635,8 +646,9 @@ export function PracticeProjectFilePage() {
 
   const addTypes: { type: AddKind; label: string; show: boolean }[] = [
     { type: "note", label: "Notes", show: true },
-    { type: "quote", label: "Quote", show: flags.quotes_enabled },
-    { type: "invoice", label: "Invoice", show: flags.invoices_enabled },
+    { type: "costing", label: "Costing", show: true },
+    { type: "quote", label: "Quote", show: true },
+    { type: "invoice", label: "Invoice", show: true },
     { type: "rfq", label: "RFQ", show: true },
     { type: "expense", label: "Expense", show: true },
     { type: "wage", label: "Wages", show: true },
@@ -656,8 +668,8 @@ export function PracticeProjectFilePage() {
         practiceApi.staff.list(),
         practiceApi.wages.list({ projectId: id }).catch(() => [] as PracticeWage[]),
         practiceApi.travels.list(id).catch(() => [] as PracticeTravel[]),
-        flags.invoices_enabled ? practiceApi.documents.list("invoice", id) : Promise.resolve([]),
-        flags.quotes_enabled ? practiceApi.documents.list("quote", id) : Promise.resolve([]),
+        practiceApi.documents.list("invoice", id),
+        practiceApi.documents.list("quote", id),
       ]);
     setProject(detail);
     setClients(partyList);
@@ -671,13 +683,12 @@ export function PracticeProjectFilePage() {
   }
 
   useEffect(() => {
-    if (!ready || !flags.projects_enabled) return;
     if (!validId) {
       setError("Open a project from the Projects library.");
       return;
     }
     load().catch((e: unknown) => setError(e instanceof Error ? e.message : "Failed to open file"));
-  }, [id, validId, ready, flags.projects_enabled]);
+  }, [id, validId]);
 
   const submitTrailRef = useRef<() => void>(() => {});
   const openAddRef = useRef<(type?: AddKind) => void>(() => {});
@@ -703,10 +714,6 @@ export function PracticeProjectFilePage() {
     }, 30);
     return () => window.clearTimeout(id);
   }, [addOpen, addType]);
-
-  if (ready && !flags.projects_enabled) {
-    return <FeatureOffPage title="Projects" />;
-  }
 
   const entries: PracticeEntry[] = trailOldestFirst(project?.entries ?? []);
   const expenseLedgers = ledgers.filter((l) => l.type === "expense" && !l.is_archived);
@@ -979,9 +986,19 @@ export function PracticeProjectFilePage() {
       setPayMethod("eft");
       setPayLedgerId(entry.ledger_id ? String(entry.ledger_id) : "");
       if (project) {
+        const allocated = linkedInvoiceIds(entry);
         practiceApi.documents
           .list("invoice", project.id)
-          .then(setProjectInvoices)
+          .then(async (rows) => {
+            const have = new Set(rows.map((row) => row.id));
+            const missing = allocated.filter((invoiceId) => !have.has(invoiceId));
+            const extras = (
+              await Promise.all(
+                missing.map((invoiceId) => practiceApi.documents.get(invoiceId).catch(() => null))
+              )
+            ).filter((row): row is PracticeDocument => row != null);
+            setProjectInvoices([...rows, ...extras]);
+          })
           .catch(() => setProjectInvoices([]));
       }
     }
@@ -1023,6 +1040,25 @@ export function PracticeProjectFilePage() {
         w?.is_refund ? String(w.refund_staff_id || w.staff_id) : ""
       );
       setWageLedgerId(w?.ledger_id ? String(w.ledger_id) : defaultWageLedgerId());
+    }
+  }
+
+  async function startCosting() {
+    if (!project) return;
+    setSaving(true);
+    try {
+      setError(null);
+      const day = defaultTrailDate();
+      const sheet = await practiceApi.projects.createCosting(project.id, { occurred_on: day });
+      rememberTrailDate(day);
+      closeAdd();
+      router.push(
+        `/practice/costing?id=${sheet.id}&from=${encodeURIComponent(`/practice/file?id=${project.id}`)}`
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not open a costing sheet");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1550,6 +1586,30 @@ export function PracticeProjectFilePage() {
     }
   }
 
+  async function delinkDocument(entry: PracticeEntry) {
+    if (!project || !isDocumentTrail(entry)) return;
+    const noun =
+      entry.entry_type === "invoice" ? "invoice" : entry.entry_type === "quote" ? "quote" : "RFQ";
+    const paymentNote =
+      entry.entry_type === "invoice"
+        ? " Payments already ticked against it stay ticked."
+        : "";
+    const ok = window.confirm(
+      `Delink this ${noun} from the paper trail? The ${noun} stays, and you can link it to a file again.${paymentNote}`
+    );
+    if (!ok) return;
+    setSaving(true);
+    try {
+      setError(null);
+      await practiceApi.projects.delinkEntry(project.id, entry.id);
+      await load();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not delink this document");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function removeTrail() {
     if (!project || !editingEntry) return;
     const kind = ENTRY_LABEL[editingEntry.entry_type] || "line";
@@ -1646,6 +1706,7 @@ export function PracticeProjectFilePage() {
     else if (addType === "meeting") void addMeeting();
     else if (addType === "payment") void addPayment();
     else if (addType === "quote" || addType === "invoice" || addType === "rfq") startNewDocument(addType);
+    else if (addType === "costing") void startCosting();
   };
 
   function trailIsRefund(entry: PracticeEntry): boolean {
@@ -2003,30 +2064,27 @@ export function PracticeProjectFilePage() {
               <li key={entry.id}>
                 <Card
                   className={
-                    entry.document_id &&
-                    (entry.entry_type === "quote" ||
-                      entry.entry_type === "invoice" ||
-                      entry.entry_type === "rfq")
+                    isDocumentTrail(entry) || isCostingTrail(entry)
                       ? "cursor-pointer transition-colors hover:border-[hsl(var(--neon-cyan)/0.45)]"
                       : isEditableTrail(entry)
                         ? "cursor-pointer transition-colors hover:border-[hsl(var(--neon-amber)/0.45)]"
                         : undefined
                   }
                   onClick={() => {
-                    if (!entry.document_id) return;
-                    if (
-                      entry.entry_type === "quote" ||
-                      entry.entry_type === "invoice" ||
-                      entry.entry_type === "rfq"
-                    ) {
+                    if (isCostingTrail(entry) && entry.costing_id) {
                       router.push(
-                        documentEditorHref({
-                          kind: entry.entry_type,
-                          id: entry.document_id,
-                          from: `/practice/file?id=${id}`,
-                        })
+                        `/practice/costing?id=${entry.costing_id}&from=${encodeURIComponent(`/practice/file?id=${id}`)}`
                       );
+                      return;
                     }
+                    if (!isDocumentTrail(entry) || !entry.document_id) return;
+                    router.push(
+                      documentEditorHref({
+                        kind: entry.entry_type as DocumentKind,
+                        id: entry.document_id,
+                        from: `/practice/file?id=${id}`,
+                      })
+                    );
                   }}
                   onDoubleClick={() => openEdit(entry)}
                 >
@@ -2113,6 +2171,24 @@ export function PracticeProjectFilePage() {
                         )}
                       </div>
                     </div>
+                    {isDocumentTrail(entry) && (
+                      <div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={saving}
+                          title={`Take this ${entry.entry_type === "rfq" ? "RFQ" : entry.entry_type} off the paper trail. The document stays.`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void delinkDocument(entry);
+                          }}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          Delink
+                        </Button>
+                      </div>
+                    )}
                     {entry.entry_type === "invoice" &&
                       entry.document_id &&
                       dueFor(entry.document_id) > 0.004 && (
@@ -2248,7 +2324,7 @@ export function PracticeProjectFilePage() {
             ? "Correct what was recorded, or remove it from the trail and add it again. Ctrl+Enter saves."
             : copyingExpense
               ? "Same expense, dated the next day. Change the date or quantity, then add it."
-              : "Notes, meeting, quote, invoice, RFQ, expense, or a received payment. Ctrl+Enter saves."
+              : "Notes, costing, meeting, quote, invoice, RFQ, expense, or a received payment. Ctrl+Enter saves."
         }
       >
         <div className="space-y-4">
@@ -2874,6 +2950,19 @@ export function PracticeProjectFilePage() {
             </div>
           )}
 
+          {addType === "costing" && (
+            <div className="space-y-3">
+              <p className="text-[11px] text-muted-foreground">
+                Work out the raw cost before the quote. Add materials, pull in a Cabinet Flow jobcard,
+                group the lines, then print the sheet for the file.
+              </p>
+              <Button type="button" onClick={() => void startCosting()} disabled={saving}>
+                <Plus className="mr-1 h-4 w-4" />
+                New costing sheet
+              </Button>
+            </div>
+          )}
+
           {(addType === "quote" || addType === "invoice" || addType === "rfq") && (
             <div className="space-y-3">
               {addType === "rfq" && (
@@ -3198,6 +3287,7 @@ export function PracticeProjectFilePage() {
                           <span className="min-w-0 flex-1 truncate">
                             {inv.number}
                             {inv.title ? ` · ${inv.title}` : ""}
+                            {project && inv.project_id !== project.id ? " · not on this file" : ""}
                             {open <= 0.004 && inv.status !== "void" ? " · Paid" : ""}
                             {settles ? " · will be Paid" : ""}
                             {part ? ` · part payment ${formatMoney(take)}` : ""}

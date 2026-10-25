@@ -9,6 +9,7 @@ import { cn, formatDate, formatMoney } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { practiceApi } from "@/modules/practice/lib/api";
+import { openPdfPreview } from "@/modules/practice/lib/pdf-preview";
 import {
   documentEditorHref,
   documentStatusLabel,
@@ -239,6 +240,12 @@ function ProjectProfitAndLoss({
   const expenses = matrix?.expense_rows || [];
   const empty = projects.length === 0 || (income.length === 0 && expenses.length === 0);
   const span = projects.length + 2;
+  const amountCount = Math.max(projects.length + 1, 1);
+  const nameMm = 42;
+  const minAmountMm = 28;
+  const sheetMm = Math.max(297, nameMm + amountCount * minAmountMm + 16);
+  const namePct = (nameMm / sheetMm) * 100;
+  const amountPct = (100 - namePct) / amountCount;
 
   function ledgerRows(rows: WorkflowProjectLedgerRow[], totals: string[] | undefined, total: string | undefined, label: string) {
     return (
@@ -274,8 +281,8 @@ function ProjectProfitAndLoss({
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Work Flow ledgers for {yearLabel}, January to December, with a column for each project
-        that captured a value in that year.
+        Work Flow ledgers for {yearLabel}, January to December. The sheet is landscape paper
+        width, with a column for each project. Scroll sideways to read the whole sheet.
       </p>
       {empty ? (
         <p className="text-sm text-muted-foreground">
@@ -285,12 +292,22 @@ function ProjectProfitAndLoss({
         <Card>
           <CardContent className="pt-4">
             <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-separate border-spacing-0 text-sm [&_td]:border-b [&_th]:border-b [&_td]:border-border/50 [&_th]:border-border/50">
+            <table
+              className="table-fixed border-separate border-spacing-0 text-sm [&_td]:border-b [&_th]:border-b [&_td]:border-border/50 [&_th]:border-border/50"
+              style={{ width: `${sheetMm}mm`, minWidth: `${sheetMm}mm` }}
+            >
+              <colgroup>
+                <col style={{ width: `${namePct}%` }} />
+                {projects.map((project) => (
+                  <col key={project.project_id ?? "none"} style={{ width: `${amountPct}%` }} />
+                ))}
+                <col style={{ width: `${amountPct}%` }} />
+              </colgroup>
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                  <th className="sticky left-0 z-20 min-w-[160px] bg-card px-3 py-2 font-medium">Ledger</th>
+                  <th className="sticky left-0 z-20 bg-card px-3 py-2 text-left font-medium">Ledger</th>
                   {projects.map((project) => (
-                    <th key={project.project_id ?? "none"} className="min-w-[140px] px-3 py-2 text-right font-medium">
+                    <th key={project.project_id ?? "none"} className="px-3 py-2 text-right font-medium">
                       {project.project_id != null ? (
                         <Link
                           href={`/practice/file?id=${project.project_id}`}
@@ -303,7 +320,7 @@ function ProjectProfitAndLoss({
                       )}
                     </th>
                   ))}
-                  <th className="min-w-[140px] px-3 py-2 text-right font-medium">Total</th>
+                  <th className="px-3 py-2 text-right font-medium">Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -547,7 +564,34 @@ export function PracticeReportsPage() {
   const [fy, setFy] = useState<number | null>(null);
   const [calendarYear, setCalendarYear] = useState<number | null>(null);
   const [view, setView] = useState<ReportView>("workflow");
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function exportPdf() {
+    if (!data) return;
+    setExporting(true);
+    try {
+      setError(null);
+      const blob = await practiceApi.reportsPdf(
+        view,
+        data.primary_fy_start_year,
+        data.calendar_year
+      );
+      const label =
+        view === "projects"
+          ? data.calendar_label || "By project"
+          : view === "pl"
+            ? "Profit and loss"
+            : view === "ledgers"
+              ? "Ledgers"
+              : "Work Flow";
+      openPdfPreview(blob, `${label} · ${view === "projects" ? data.calendar_label : data.primary_label}`);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not export the report");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -600,8 +644,8 @@ export function PracticeReportsPage() {
               column for each project.
             </p>
           </div>
-          <Button type="button" variant="outline" onClick={() => window.print()}>
-            Print
+          <Button type="button" variant="outline" onClick={() => void exportPdf()} disabled={!data || exporting}>
+            {exporting ? "Exporting…" : "Export PDF"}
           </Button>
         </div>
       </header>

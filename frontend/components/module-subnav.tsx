@@ -3,36 +3,23 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { useModuleFlags } from "@/modules/practice/flags-provider";
+import { isAppModuleEnabled, useModuleFlags } from "@/modules/practice/flags-provider";
 import {
   LEDGER_FLOW,
   WORK_FLOW,
   itemIsActive,
   moduleForPath,
-  type ModuleNavItem,
 } from "@/modules/registry";
-
-function visibleWorkFlowItems(
-  items: ModuleNavItem[],
-  flags: { quotes_enabled: boolean; invoices_enabled: boolean; projects_enabled: boolean }
-): ModuleNavItem[] {
-  return items.filter((item) => {
-    if (item.href === "/practice/quotes") return flags.quotes_enabled;
-    if (item.href === "/practice/invoices") return flags.invoices_enabled;
-    if (item.href === "/practice/projects") return flags.projects_enabled;
-    return true;
-  });
-}
 
 export function ModuleSubnav() {
   const pathname = usePathname() || "/";
   const search = useSearchParams();
-  const { flags } = useModuleFlags();
+  const { flags, ready } = useModuleFlags();
   const mod = moduleForPath(pathname);
   if (!mod) return null;
+  if (ready && !isAppModuleEnabled(mod.id, flags)) return null;
 
-  const items =
-    mod.id === "work-flow" ? visibleWorkFlowItems(mod.items, flags) : mod.items;
+  const items = mod.items;
 
   const kind = search.get("kind");
   const onDocument = pathname.startsWith("/practice/document");
