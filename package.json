@@ -1,7 +1,7 @@
 {
   "name": "ledgerflow",
   "private": true,
-  "version": "2.1.4",
+  "version": "2.1.14",
 
   "description": "Flow — local-first personal finance (bank statements → ledgers → reports)",
   "scripts": {

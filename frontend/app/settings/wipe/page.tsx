@@ -17,7 +17,7 @@ export default function WipeTransactionsPage() {
     <div className="space-y-6">
       <header className="space-y-1">
         <Link
-          href="/"
+          href="/ledger"
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-3 w-3" />

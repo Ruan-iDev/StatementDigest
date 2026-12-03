@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,6 +14,7 @@ import { projectFileLabel } from "@/modules/practice/pages/project-file-grid";
 import type { PracticeProjectDetail } from "@/modules/practice/lib/types";
 
 export function CabinetProjectFilePage() {
+  const router = useRouter();
   const params = useSearchParams();
   const id = Number(params.get("id"));
   const validId = Number.isFinite(id) && id > 0;
@@ -126,7 +127,7 @@ export function CabinetProjectFilePage() {
             <h2 className="text-lg font-semibold">Jobcards</h2>
             <p className="max-w-xl text-sm text-muted-foreground">
               {project.client_name
-                ? `Jobcards for ${project.client_name} that belong on this project.`
+                ? `Jobcards for ${project.client_name} that belong on this project. Double-click a jobcard to open it.`
                 : "Add a client to this folder before jobcards can be linked."}
             </p>
           </div>
@@ -142,7 +143,16 @@ export function CabinetProjectFilePage() {
         ) : (
           <div className="space-y-2">
             {jobs.map((job) => (
-              <Card key={job.id}>
+              <Card
+                key={job.id}
+                title="Double-click to open"
+                className="cursor-pointer transition-all hover:border-[hsl(var(--neon-cyan)/0.7)] hover:bg-[hsl(var(--neon-cyan)/0.08)] hover:shadow-[0_0_20px_hsl(var(--neon-cyan)/0.22)]"
+                onDoubleClick={(event) => {
+                  const target = event.target as HTMLElement;
+                  if (target.closest("button")) return;
+                  router.push(`/cabinet/jobcard?id=${job.id}`);
+                }}
+              >
                 <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3">
                   <div className="w-40 shrink-0 text-xs text-muted-foreground">
                     <div>Created {formatDate(job.created_at)}</div>

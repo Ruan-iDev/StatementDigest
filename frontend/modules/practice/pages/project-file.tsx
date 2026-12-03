@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Plus, ScrollText, X } from "lucide-react";
+import { ArrowLeft, Filter, Plus, ScrollText, X } from "lucide-react";
 import { cn, formatMoney } from "@/lib/utils";
 
 import { Button } from "@/components/ui/button";
@@ -17,10 +17,11 @@ import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { practiceApi } from "@/modules/practice/lib/api";
 import { ClientPicker } from "@/modules/practice/pages/client-picker";
+import { InvoicePayBadge } from "@/modules/practice/pages/invoice-pay-badge";
 import {
   clientFileHref,
   documentEditorHref,
-  documentStatusLabel,
+  safePracticeReturn,
   expenseQuantityLabel,
   formatWageDays,
   RFQ_EXPANSION,
@@ -40,6 +41,7 @@ import {
   type ProjectStatus,
   staffFileHref,
 } from "@/modules/practice/lib/types";
+import { ENTRY_LABEL, ENTRY_TILE } from "@/modules/practice/lib/trail-style";
 
 const STATUS_OPTIONS: { value: ProjectStatus; label: string }[] = [
   { value: "open", label: "Open" },
@@ -48,44 +50,26 @@ const STATUS_OPTIONS: { value: ProjectStatus; label: string }[] = [
   { value: "cancelled", label: "Cancelled" },
 ];
 
-const ENTRY_LABEL: Record<EntryType, string> = {
-  note: "Note",
-  quote: "Quote",
-  invoice: "Invoice",
-  rfq: "RFQ",
-  expense: "Expense",
-  payment: "Payment",
-  file: "File",
-  status: "Status",
-  task: "Task",
-  meeting: "Meeting",
-  wage: "Wages",
-  travel: "Travel",
-  costing: "Costing",
-};
-
-const ENTRY_TILE: Partial<Record<EntryType, string>> = {
-  payment:
-    "font-bold border-[hsl(var(--neon-lime)/0.5)] bg-[hsl(var(--neon-lime)/0.22)] text-[hsl(var(--neon-lime))]",
-  invoice:
-    "font-bold border-[hsl(var(--neon-blue)/0.5)] bg-[hsl(var(--neon-blue)/0.22)] text-[hsl(var(--neon-blue))]",
-  quote:
-    "font-bold border-[hsl(var(--neon-violet)/0.5)] bg-[hsl(var(--neon-violet)/0.22)] text-[hsl(var(--neon-violet))]",
-  expense:
-    "font-bold border-[hsl(var(--danger)/0.5)] bg-[hsl(var(--danger)/0.18)] text-[hsl(var(--danger))]",
-  wage:
-    "font-bold border-[hsl(24_82%_40%/0.55)] bg-[hsl(24_82%_40%/0.18)] text-[hsl(24_82%_36%)] dark:border-[hsl(28_95%_58%/0.5)] dark:bg-[hsl(28_90%_50%/0.22)] dark:text-[hsl(28_95%_62%)]",
-  travel:
-    "font-bold border-[hsl(var(--neon-cyan)/0.5)] bg-[hsl(var(--neon-cyan)/0.18)] text-[hsl(var(--neon-cyan))]",
-  costing:
-    "font-bold border-[hsl(48_90%_42%/0.55)] bg-[hsl(48_90%_48%/0.28)] text-[hsl(42_72%_28%)] dark:border-[hsl(48_95%_58%/0.5)] dark:bg-[hsl(48_90%_52%/0.22)] dark:text-[hsl(48_95%_64%)]",
-  note:
-    "font-bold border-[hsl(48_90%_42%/0.55)] bg-[hsl(48_90%_48%/0.28)] text-[hsl(42_72%_28%)] dark:border-[hsl(48_95%_58%/0.5)] dark:bg-[hsl(48_90%_52%/0.22)] dark:text-[hsl(48_95%_64%)]",
-  meeting:
-    "font-bold border-[hsl(48_90%_42%/0.55)] bg-[hsl(48_90%_48%/0.28)] text-[hsl(42_72%_28%)] dark:border-[hsl(48_95%_58%/0.5)] dark:bg-[hsl(48_90%_52%/0.22)] dark:text-[hsl(48_95%_64%)]",
-};
-
 type AddKind = "note" | "quote" | "invoice" | "rfq" | "expense" | "payment" | "meeting" | "wage" | "travel" | "costing";
+
+type TrailFilterId = EntryType | "refund";
+
+const TRAIL_FILTERS: { id: TrailFilterId; label: string }[] = [
+  { id: "expense", label: "Expenses" },
+  { id: "refund", label: "Refunds" },
+  { id: "wage", label: "Wages" },
+  { id: "travel", label: "Traveling" },
+  { id: "invoice", label: "Invoices" },
+  { id: "payment", label: "Payments" },
+  { id: "quote", label: "Quotes" },
+  { id: "rfq", label: "RFQs" },
+  { id: "costing", label: "Costing" },
+  { id: "note", label: "Notes" },
+  { id: "meeting", label: "Meetings" },
+  { id: "status", label: "Status" },
+  { id: "file", label: "Files" },
+  { id: "task", label: "Tasks" },
+];
 
 type WageLineDraft = { description: string; amount: string };
 
@@ -103,6 +87,31 @@ function parseWageNumber(value: string | number | null | undefined): number {
 
 function roundCents(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+async function invoicesForPayment(
+  file: Pick<PracticeProjectDetail, "id" | "client_id">,
+  allocated: number[] = []
+): Promise<PracticeDocument[]> {
+  const onFile = await practiceApi.documents.list("invoice", file.id);
+  const rows = [...onFile];
+  const have = new Set(rows.map((row) => row.id));
+  if (file.client_id) {
+    const clientRows = await practiceApi.documents
+      .list("invoice", undefined, file.client_id)
+      .catch(() => [] as PracticeDocument[]);
+    for (const row of clientRows) {
+      if (have.has(row.id) || row.project_id != null) continue;
+      rows.push(row);
+      have.add(row.id);
+    }
+  }
+  const missing = allocated.filter((invoiceId) => !have.has(invoiceId));
+  if (missing.length === 0) return rows;
+  const extras = (
+    await Promise.all(missing.map((invoiceId) => practiceApi.documents.get(invoiceId).catch(() => null)))
+  ).filter((row): row is PracticeDocument => row != null);
+  return [...rows, ...extras];
 }
 
 function linkedInvoiceIds(entry: Pick<PracticeEntry, "document_id" | "document_ids">): number[] {
@@ -479,10 +488,12 @@ function RefundTick({
   checked,
   onChange,
   hint,
+  label = "Refund",
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
-  hint: string;
+  hint?: string;
+  label?: string;
 }) {
   return (
     <div className="space-y-1">
@@ -493,9 +504,9 @@ function RefundTick({
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
         />
-        Refund
+        {label}
       </label>
-      {checked && <p className="text-[11px] text-muted-foreground">{hint}</p>}
+      {checked && hint ? <p className="text-[11px] text-muted-foreground">{hint}</p> : null}
     </div>
   );
 }
@@ -551,6 +562,16 @@ function isCostingTrail(entry: { entry_type: string; costing_id?: number | null 
   return entry.entry_type === "costing" && entry.costing_id != null;
 }
 
+function scrollableParent(node: HTMLElement): HTMLElement | null {
+  let el = node.parentElement;
+  while (el) {
+    const overflow = getComputedStyle(el).overflowY;
+    if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
 function trailOldestFirst(entries: PracticeEntry[]): PracticeEntry[] {
   const opened = entries.filter(isOpenedMarker);
   const rest = entries.filter((e) => !isOpenedMarker(e));
@@ -594,6 +615,11 @@ export function PracticeProjectFilePage() {
   const [vendorPickerKey, setVendorPickerKey] = useState(0);
   const [expenseDate, setExpenseDate] = useState(defaultTrailDate);
   const [expenseRefund, setExpenseRefund] = useState(false);
+  const [expenseSplit, setExpenseSplit] = useState(false);
+  const [splitCompanyAmount, setSplitCompanyAmount] = useState("");
+  const [splitStaffAmount, setSplitStaffAmount] = useState("");
+  const [splitCompanyLedgerId, setSplitCompanyLedgerId] = useState("");
+  const [splitStaffLedgerId, setSplitStaffLedgerId] = useState("");
   const [expenseStaffId, setExpenseStaffId] = useState("");
   const [projectExpenses, setProjectExpenses] = useState<PracticeExpense[]>([]);
   const [editingEntry, setEditingEntry] = useState<PracticeEntry | null>(null);
@@ -639,6 +665,9 @@ export function PracticeProjectFilePage() {
   const [wageRefund, setWageRefund] = useState(false);
   const [wageRefundStaffId, setWageRefundStaffId] = useState("");
   const [refundsOpen, setRefundsOpen] = useState(false);
+  const [trailFilterOpen, setTrailFilterOpen] = useState(false);
+  const [trailFilter, setTrailFilter] = useState<TrailFilterId | "all">("all");
+  const [scrollTrailEnd, setScrollTrailEnd] = useState(0);
   const [refundDraftOn, setRefundDraftOn] = useState<Record<string, string>>({});
   const [refundSavingKey, setRefundSavingKey] = useState<string | null>(null);
 
@@ -691,8 +720,11 @@ export function PracticeProjectFilePage() {
   }, [id, validId]);
 
   const submitTrailRef = useRef<() => void>(() => {});
+  const savingRef = useRef(false);
   const openAddRef = useRef<(type?: AddKind) => void>(() => {});
   const trailDateRef = useRef<HTMLInputElement>(null);
+  const pageTopRef = useRef<HTMLDivElement>(null);
+  const trailEndRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
@@ -715,8 +747,48 @@ export function PracticeProjectFilePage() {
     return () => window.clearTimeout(id);
   }, [addOpen, addType]);
 
+  useEffect(() => {
+    if (!scrollTrailEnd) return;
+    const node = trailEndRef.current;
+    if (!node) return;
+    const frame = window.requestAnimationFrame(() => {
+      node.scrollIntoView({ behavior: "smooth", block: "end" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [scrollTrailEnd]);
+
+  function scrollToPageTop() {
+    const node = pageTopRef.current;
+    if (!node) return;
+    const scroller = scrollableParent(node);
+    if (scroller) {
+      scroller.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    node.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function scrollToPageBottom() {
+    const node = trailEndRef.current ?? pageTopRef.current;
+    if (!node) return;
+    const scroller = scrollableParent(node);
+    if (scroller) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+      return;
+    }
+    node.scrollIntoView({ behavior: "smooth", block: "end" });
+  }
+
   const entries: PracticeEntry[] = trailOldestFirst(project?.entries ?? []);
   const expenseLedgers = ledgers.filter((l) => l.type === "expense" && !l.is_archived);
+  const splittingExpense = expenseSplit && !editingEntry && !copyingExpense;
+  const expenseLineTotal = roundCents(parseMoneyInput(expenseQty) * parseMoneyInput(expenseAmount));
+  const splitCompanyValue = roundCents(parseMoneyInput(splitCompanyAmount));
+  const splitStaffValue = roundCents(parseMoneyInput(splitStaffAmount));
+  const splitSharesMatch =
+    splitCompanyValue > 0 &&
+    splitStaffValue > 0 &&
+    roundCents(splitCompanyValue + splitStaffValue) === expenseLineTotal;
 
   function defaultWageLedgerId(list: PracticeLedger[] = expenseLedgers): string {
     const hit = list.find((l) => /wage|salar/i.test(l.name));
@@ -757,7 +829,12 @@ export function PracticeProjectFilePage() {
     if (!name) return;
     try {
       const id = await pickOrCreateExpenseLedger(name);
-      setExpenseLedgerId(id);
+      if (splittingExpense) {
+        if (!splitCompanyLedgerId) setSplitCompanyLedgerId(id);
+        else if (!splitStaffLedgerId) setSplitStaffLedgerId(id);
+      } else {
+        setExpenseLedgerId(id);
+      }
       setAddingExpenseLedger(false);
       setNewExpenseLedgerName("");
     } catch (err: unknown) {
@@ -772,6 +849,7 @@ export function PracticeProjectFilePage() {
   }
 
   function trailLedgerName(entry: PracticeEntry): string | null {
+    if (entry.paired_expense_id) return null;
     if (entry.entry_type === "expense") {
       const ex = projectExpenses.find((row) => row.id === entry.expense_id);
       return ex?.ledger_name || null;
@@ -836,6 +914,11 @@ export function PracticeProjectFilePage() {
       setExpenseSupplierId(null);
       setExpenseSupplierName("");
       setExpenseSupplierTrading(null);
+      setExpenseSplit(false);
+      setSplitCompanyAmount("");
+      setSplitStaffAmount("");
+      setSplitCompanyLedgerId("");
+      setSplitStaffLedgerId("");
     }
     if (type === "meeting") {
       setMeetDate(trailDate);
@@ -885,8 +968,7 @@ export function PracticeProjectFilePage() {
       setPayNote("");
       setPayInvoiceIds(opts?.invoiceId ? [opts.invoiceId] : []);
       setPayLedgerId("");
-      practiceApi.documents
-        .list("invoice", project.id)
+      invoicesForPayment(project)
         .then((rows) => {
           setProjectInvoices(rows);
           const dueOf = (id: number) => {
@@ -934,6 +1016,11 @@ export function PracticeProjectFilePage() {
     setExpenseDate(nextDay ? addCalendarDays(base, 1) : base);
     setExpenseRefund(Boolean(ex?.is_refund));
     setExpenseStaffId(ex?.is_refund && ex.staff_id ? String(ex.staff_id) : "");
+    setExpenseSplit(false);
+    setSplitCompanyAmount("");
+    setSplitStaffAmount("");
+    setSplitCompanyLedgerId("");
+    setSplitStaffLedgerId("");
   }
 
   function duplicateExpense(entry: PracticeEntry) {
@@ -986,19 +1073,9 @@ export function PracticeProjectFilePage() {
       setPayMethod("eft");
       setPayLedgerId(entry.ledger_id ? String(entry.ledger_id) : "");
       if (project) {
-        const allocated = linkedInvoiceIds(entry);
-        practiceApi.documents
-          .list("invoice", project.id)
-          .then(async (rows) => {
-            const have = new Set(rows.map((row) => row.id));
-            const missing = allocated.filter((invoiceId) => !have.has(invoiceId));
-            const extras = (
-              await Promise.all(
-                missing.map((invoiceId) => practiceApi.documents.get(invoiceId).catch(() => null))
-              )
-            ).filter((row): row is PracticeDocument => row != null);
-            setProjectInvoices([...rows, ...extras]);
-          })
+        const allocatedIds = linkedInvoiceIds(entry);
+        invoicesForPayment(project, allocatedIds)
+          .then((rows) => setProjectInvoices(rows))
           .catch(() => setProjectInvoices([]));
       }
     }
@@ -1145,52 +1222,158 @@ export function PracticeProjectFilePage() {
     }
   }
 
+  function setCompanyShare(raw: string) {
+    setSplitCompanyAmount(raw);
+    if (!raw.trim()) return;
+    const rest = roundCents(expenseLineTotal - parseMoneyInput(raw));
+    if (rest >= 0) setSplitStaffAmount(rest > 0 ? String(roundCents(rest)) : "");
+  }
+
+  function setStaffShare(raw: string) {
+    setSplitStaffAmount(raw);
+    if (!raw.trim()) return;
+    const rest = roundCents(expenseLineTotal - parseMoneyInput(raw));
+    if (rest >= 0) setSplitCompanyAmount(rest > 0 ? String(roundCents(rest)) : "");
+  }
+
+  function retargetSplitShares(qtyRaw: string, eachRaw: string) {
+    if (!splittingExpense) return;
+    const total = roundCents(parseMoneyInput(qtyRaw) * parseMoneyInput(eachRaw));
+    if (splitCompanyValue > 0 && splitCompanyValue <= total) {
+      const rest = roundCents(total - splitCompanyValue);
+      setSplitStaffAmount(rest > 0 ? String(rest) : "");
+      return;
+    }
+    if (splitStaffValue > 0 && splitStaffValue <= total) {
+      const rest = roundCents(total - splitStaffValue);
+      setSplitCompanyAmount(rest > 0 ? String(rest) : "");
+    }
+  }
+
   async function addExpense() {
+    if (savingRef.current) return;
     const qty = parseMoneyInput(expenseQty);
-    if (!project || !expenseDesc.trim() || !expenseAmount || !expenseLedgerId) {
-      setError("Expense needs a description, amount, and ledger");
+    const pendingLedger = addingExpenseLedger ? newExpenseLedgerName.trim() : "";
+    const ledgerKey = pendingLedger || expenseLedgerId;
+    if (!project || !expenseDesc.trim() || !expenseAmount) {
+      setError("Expense needs a description and an amount");
       return;
     }
     if (!(qty > 0)) {
       setError("Quantity must be greater than zero");
       return;
     }
-    if (expenseRefund && !expenseStaffId) {
-      setError("Pick the staff member this refund belongs to");
-      return;
-    }
-    setSaving(true);
-    try {
-      setError(null);
-      const ledgerId = await pickOrCreateExpenseLedger(expenseLedgerId);
-      if (!ledgerId) {
-        setError("Pick or type an expense ledger");
+    if (splittingExpense) {
+      if (!splitSharesMatch) {
+        setError("Company and staff shares must each be greater than zero and add up to the line total");
         return;
       }
-      const each = parseMoneyInput(expenseAmount);
-      const payload = {
-        ledger_id: Number(ledgerId),
-        description: expenseDesc.trim(),
-        quantity: qty,
-        unit_amount: each,
-        amount: roundCents(qty * each),
-        incurred_on: expenseDate || todayIso(),
-        supplier_id: expenseSupplierId,
-        is_refund: expenseRefund,
-        staff_id: expenseRefund ? Number(expenseStaffId) : null,
-      };
-      if (editingEntry) {
-        if (!editingEntry.expense_id) {
-          setError("This expense line cannot be edited");
+      const missingLedgers = !splitCompanyLedgerId || !splitStaffLedgerId;
+      const pendingFillsOneSide = Boolean(pendingLedger) && Boolean(splitCompanyLedgerId) !== Boolean(splitStaffLedgerId);
+      if (missingLedgers && !pendingFillsOneSide) {
+        setError("Pick a ledger for the company share and a ledger for the staff share");
+        return;
+      }
+      if (!expenseStaffId) {
+        setError("Pick the staff member this refund belongs to");
+        return;
+      }
+    } else {
+      if (!ledgerKey) {
+        setError("Expense needs a description, amount, and ledger");
+        return;
+      }
+      if (expenseRefund && !expenseStaffId) {
+        setError("Pick the staff member this refund belongs to");
+        return;
+      }
+    }
+    savingRef.current = true;
+    setSaving(true);
+    let addedExpense = false;
+    try {
+      setError(null);
+      let supplierId = expenseSupplierId;
+      const pendingVendor = addingExpenseVendor ? newExpenseVendorName.trim() : "";
+      if (pendingVendor) {
+        const created = await practiceApi.parties.create("supplier", {
+          name: pendingVendor,
+          party_type: "individual",
+        });
+        supplierId = created.id;
+        setExpenseSupplierId(created.id);
+        setExpenseSupplierName(created.name);
+        setExpenseSupplierTrading(created.trading_name);
+        setAddingExpenseVendor(false);
+        setNewExpenseVendorName("");
+        setVendorPickerKey((k) => k + 1);
+      }
+      if (splittingExpense) {
+        let companyKey = splitCompanyLedgerId;
+        let staffKey = splitStaffLedgerId;
+        if (pendingLedger && (!companyKey || !staffKey)) {
+          const createdId = await pickOrCreateExpenseLedger(pendingLedger);
+          if (!companyKey) companyKey = createdId;
+          else staffKey = createdId;
+        }
+        const companyLedger = await pickOrCreateExpenseLedger(companyKey);
+        const staffLedger = await pickOrCreateExpenseLedger(staffKey);
+        if (!companyLedger || !staffLedger) {
+          setError("Pick a ledger for the company share and a ledger for the staff share");
           return;
         }
-        await practiceApi.expenses.update(editingEntry.expense_id, payload);
-      } else {
-        await practiceApi.expenses.create({
+        setSplitCompanyLedgerId(companyLedger);
+        setSplitStaffLedgerId(staffLedger);
+        setAddingExpenseLedger(false);
+        setNewExpenseLedgerName("");
+        await practiceApi.expenses.split({
           project_id: project.id,
-          ...payload,
+          description: expenseDesc.trim(),
+          incurred_on: expenseDate || todayIso(),
+          supplier_id: supplierId,
+          company_amount: splitCompanyValue,
+          company_ledger_id: Number(companyLedger),
+          staff_amount: splitStaffValue,
+          staff_ledger_id: Number(staffLedger),
+          staff_id: Number(expenseStaffId),
         });
         rememberTrailDate(expenseDate || todayIso());
+        addedExpense = true;
+      } else {
+        const ledgerId = await pickOrCreateExpenseLedger(ledgerKey);
+        if (!ledgerId) {
+          setError("Pick or type an expense ledger");
+          return;
+        }
+        setExpenseLedgerId(ledgerId);
+        setAddingExpenseLedger(false);
+        setNewExpenseLedgerName("");
+        const each = parseMoneyInput(expenseAmount);
+        const payload = {
+          ledger_id: Number(ledgerId),
+          description: expenseDesc.trim(),
+          quantity: qty,
+          unit_amount: each,
+          amount: roundCents(qty * each),
+          incurred_on: expenseDate || todayIso(),
+          supplier_id: supplierId,
+          is_refund: expenseRefund,
+          staff_id: expenseRefund ? Number(expenseStaffId) : null,
+        };
+        if (editingEntry) {
+          if (!editingEntry.expense_id) {
+            setError("This expense line cannot be edited");
+            return;
+          }
+          await practiceApi.expenses.update(editingEntry.expense_id, payload);
+        } else {
+          await practiceApi.expenses.create({
+            project_id: project.id,
+            ...payload,
+          });
+          rememberTrailDate(expenseDate || todayIso());
+          addedExpense = true;
+        }
       }
       setExpenseDesc("");
       setExpenseSupplierId(null);
@@ -1201,15 +1384,22 @@ export function PracticeProjectFilePage() {
       setExpenseDate(defaultTrailDate());
       setExpenseRefund(false);
       setExpenseStaffId("");
+      setExpenseSplit(false);
+      setSplitCompanyAmount("");
+      setSplitStaffAmount("");
+      setSplitCompanyLedgerId("");
+      setSplitStaffLedgerId("");
       setAddingExpenseLedger(false);
       setNewExpenseLedgerName("");
       setAddingExpenseVendor(false);
       setNewExpenseVendorName("");
       closeAdd();
       await load();
+      if (addedExpense) setScrollTrailEnd((n) => n + 1);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not save expense");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -1255,7 +1445,11 @@ export function PracticeProjectFilePage() {
       const allocated = roundCents(
         [...takesFor(payInvoiceIds, received).values()].reduce((sum, n) => sum + n, 0)
       );
-      if (roundCents(received - allocated) <= 0.004) return;
+      // The receipt is already fully on one invoice. Tick another to move it.
+      if (roundCents(received - allocated) <= 0.004) {
+        if (payInvoiceIds.length === 1) setPayInvoiceIds([invoiceId]);
+        return;
+      }
     }
     setPayInvoiceIds([...payInvoiceIds, invoiceId]);
   }
@@ -1300,7 +1494,11 @@ export function PracticeProjectFilePage() {
           : payMethod === "card"
             ? "Card"
             : "Other";
-    const invoices = projectInvoices.filter((d) => payInvoiceIds.includes(d.id));
+    // Tick order. The invoice list is newest first, so filtering that list
+    // would pay a later invoice before the one ticked first.
+    const invoices = payInvoiceIds
+      .map((invoiceId) => projectInvoices.find((row) => row.id === invoiceId))
+      .filter((row): row is PracticeDocument => row != null);
     const numbers = invoices.map((d) => d.number);
     const against = numbers.length ? `against ${numbers.join(", ")}` : null;
     const payLedger = ledgers.find((l) => String(l.id) === payLedgerId);
@@ -1616,7 +1814,9 @@ export function PracticeProjectFilePage() {
     const ok = window.confirm(
       editingEntry.entry_type === "wage"
         ? "Remove this wage from the paper trail? You can add it again with the correct days and rate. This does not change the staff card."
-        : `Remove this ${kind.toLowerCase()} from the paper trail?`
+        : editingEntry.paired_expense_id
+          ? "Remove this split expense from the paper trail? The company share and the staff refund both come off."
+          : `Remove this ${kind.toLowerCase()} from the paper trail?`
     );
     if (!ok) return;
     setSaving(true);
@@ -1690,15 +1890,7 @@ export function PracticeProjectFilePage() {
   }
 
   submitTrailRef.current = () => {
-    if (saving) return;
-    if (addType === "expense" && addingExpenseVendor) {
-      void saveNewExpenseVendor();
-      return;
-    }
-    if (addType === "expense" && addingExpenseLedger) {
-      void saveNewExpenseLedger();
-      return;
-    }
+    if (savingRef.current || saving) return;
     if (addType === "note") void addNote();
     else if (addType === "expense") void addExpense();
     else if (addType === "wage") void addWage();
@@ -1710,6 +1902,7 @@ export function PracticeProjectFilePage() {
   };
 
   function trailIsRefund(entry: PracticeEntry): boolean {
+    if (entry.paired_expense_id) return false;
     if (entry.entry_type === "expense") {
       return Boolean(projectExpenses.find((row) => row.id === entry.expense_id)?.is_refund);
     }
@@ -1722,7 +1915,14 @@ export function PracticeProjectFilePage() {
     return false;
   }
 
+  function entryIsRefund(entry: PracticeEntry): boolean {
+    if (trailIsRefund(entry)) return true;
+    if (!entry.paired_expense_id) return false;
+    return Boolean(projectExpenses.find((row) => row.id === entry.paired_expense_id)?.is_refund);
+  }
+
   function trailRefundPaid(entry: PracticeEntry): { on: string | null } | null {
+    if (entry.paired_expense_id) return null;
     const row =
       entry.entry_type === "expense"
         ? projectExpenses.find((item) => item.id === entry.expense_id)
@@ -1775,17 +1975,47 @@ export function PracticeProjectFilePage() {
   const payTakes = takesFor(payInvoiceIds, payReceived);
   const payAllocated = roundCents([...payTakes.values()].reduce((sum, n) => sum + n, 0));
   const payRemaining = Math.max(0, roundCents(payReceived - payAllocated));
-  const payHelp = paymentAllocationHelp(payReceived, payRemaining, payInvoiceIds, payTakes, dueFor);
+  const canMovePayment =
+    payInvoiceIds.length === 1 &&
+    payReceived > 0.004 &&
+    payRemaining <= 0.004 &&
+    projectInvoices.some(
+      (inv) => inv.id !== payInvoiceIds[0] && inv.status !== "void" && dueFor(inv.id) > 0.004
+    );
+  const payHelp = canMovePayment
+    ? "Tick another open invoice to move this payment onto it."
+    : paymentAllocationHelp(payReceived, payRemaining, payInvoiceIds, payTakes, dueFor);
+  const payOrderNote =
+    payInvoiceIds.length > 1 ? " Invoices are paid in the order you tick them." : "";
+  const trailFilterOptions = TRAIL_FILTERS.flatMap((item) => {
+    const count = entries.filter((entry) =>
+      item.id === "refund" ? entryIsRefund(entry) : entry.entry_type === item.id
+    ).length;
+    return count > 0 ? [{ ...item, count }] : [];
+  });
+  const activeTrailFilter = trailFilterOptions.some((item) => item.id === trailFilter)
+    ? trailFilter
+    : "all";
+  const activeTrailLabel =
+    trailFilterOptions.find((item) => item.id === activeTrailFilter)?.label ?? "";
+  const visibleEntries =
+    activeTrailFilter === "all"
+      ? entries
+      : entries.filter((entry) =>
+          activeTrailFilter === "refund" ? entryIsRefund(entry) : entry.entry_type === activeTrailFilter
+        );
+
+  const returnHref = safePracticeReturn(search.get("from"));
 
   return (
-    <div className="space-y-6">
+    <div ref={pageTopRef} className="space-y-6">
       <header className="space-y-1">
         <Link
-          href="/practice/projects"
+          href={returnHref || "/practice/projects"}
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-3 w-3" />
-          Projects
+          {returnHref ? "Back" : "Projects"}
         </Link>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-[hsl(var(--neon-cyan))]">
           Project file
@@ -1826,13 +2056,9 @@ export function PracticeProjectFilePage() {
             <Link href={`/practice/file/statement?id=${project.id}`}>
               <Button type="button" variant="outline">
                 <ScrollText className="mr-1 h-4 w-4" />
-                Pull statement
+                Project Insights
               </Button>
             </Link>
-            <Button type="button" onClick={() => openAdd("note")}>
-              <Plus className="mr-1 h-4 w-4" />
-              Add
-            </Button>
           </div>
         </div>
       </header>
@@ -1940,7 +2166,8 @@ export function PracticeProjectFilePage() {
               Leave blank while the project is still open.
             </p>
           </div>
-          <div className="sm:col-span-2 space-y-1.5">
+          <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 sm:items-start">
+          <div className="min-w-0 space-y-1.5">
             <Label htmlFor="info-summary">Summary</Label>
             <textarea
               id="info-summary"
@@ -1954,14 +2181,14 @@ export function PracticeProjectFilePage() {
               }}
             />
           </div>
-          <div className="sm:col-span-2 space-y-2">
-            <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>Still to do</Label>
               {(() => {
                 const items = project.checklist || [];
                 const open = items.filter((i) => !i.done).length;
                 return (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-right text-[11px] text-muted-foreground">
                     {items.length === 0
                       ? "Tick off leftover work so nothing is missed"
                       : `${open} open · ${items.length} total`}
@@ -2044,23 +2271,85 @@ export function PracticeProjectFilePage() {
               </Button>
             </div>
           </div>
+          </div>
           {saving && <p className="sm:col-span-2 text-xs text-muted-foreground">Saving…</p>}
         </CardContent>
       </Card>
 
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold tracking-tight">Paper trail</h2>
-          <span className="text-xs text-muted-foreground">
-            {entries.length} {entries.length === 1 ? "entry" : "entries"} · oldest at the top ·
-            double-click to edit
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">
+              {activeTrailFilter === "all"
+                ? `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`
+                : `${visibleEntries.length} of ${entries.length} · ${activeTrailLabel}`}
+              {" · oldest at the top · double-click to edit"}
+            </span>
+            <Button
+              type="button"
+              variant={activeTrailFilter === "all" ? "outline" : "default"}
+              aria-expanded={trailFilterOpen}
+              onClick={() => setTrailFilterOpen((open) => !open)}
+            >
+              <Filter className="mr-1 h-4 w-4" />
+              {activeTrailFilter === "all" ? "Filter" : `Filter · ${activeTrailLabel}`}
+            </Button>
+          </div>
+        </div>
+        {trailFilterOpen && trailFilterOptions.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              aria-pressed={activeTrailFilter === "all"}
+              className={cn(
+                "rounded-md border px-2.5 py-1 text-xs font-medium",
+                activeTrailFilter === "all"
+                  ? "border-[hsl(var(--neon-cyan)/0.6)] bg-[hsl(var(--neon-cyan)/0.16)] text-foreground"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground"
+              )}
+              onClick={() => setTrailFilter("all")}
+            >
+              All
+              <span className="ml-1 tabular-nums">{entries.length}</span>
+            </button>
+            {trailFilterOptions.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={activeTrailFilter === item.id}
+                className={cn(
+                  "rounded-md border px-2.5 py-1 text-xs font-medium",
+                  activeTrailFilter === item.id
+                    ? "border-[hsl(var(--neon-cyan)/0.6)] bg-[hsl(var(--neon-cyan)/0.16)] text-foreground"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                )}
+                onClick={() =>
+                  setTrailFilter((current) => (current === item.id ? "all" : item.id))
+                }
+              >
+                {item.label}
+                <span className="ml-1 tabular-nums">{item.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <Button type="button" onClick={() => openAdd("note")}>
+            <Plus className="mr-1 h-4 w-4" />
+            Add
+          </Button>
+          <Button type="button" variant="outline" onClick={scrollToPageBottom}>
+            Bottom of Page
+          </Button>
         </div>
         {entries.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nothing recorded yet. Use + Add.</p>
+        ) : visibleEntries.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing in {activeTrailLabel || "this category"}.</p>
         ) : (
           <ol className="space-y-2">
-            {entries.map((entry) => (
+            {visibleEntries.map((entry) => (
               <li key={entry.id}>
                 <Card
                   className={
@@ -2125,23 +2414,38 @@ export function PracticeProjectFilePage() {
                           entry.document_id &&
                           (() => {
                             const inv = projectInvoices.find((d) => d.id === entry.document_id);
-                            if (!inv || inv.status === "void") return null;
-                            const open = dueFor(inv.id);
-                            if (open <= 0.004) {
-                              return <Badge variant="danger">{documentStatusLabel("paid")}</Badge>;
+                            if (!inv) return null;
+                            if (inv.status === "void") {
+                              return (
+                                <InvoicePayBadge
+                                  row={{ status: inv.status, amount: inv.amount }}
+                                  title={inv.credit_reason ? `Credit note · ${inv.credit_reason}` : "Cancelled"}
+                                />
+                              );
                             }
+                            const open = dueFor(inv.id);
                             const credited =
                               invoiceCredits(projectInvoices, entries, paymentSkipId()).get(inv.id) || 0;
-                            if (credited <= 0.004) return null;
+                            const allocated = Math.max(credited, Number(inv.amount_paid) || 0);
+                            const title =
+                              allocated > 0.004
+                                ? `${formatMoney(allocated)} received${open > 0.004 ? ` · ${formatMoney(open)} due` : ""}`
+                                : undefined;
                             return (
-                              <Badge variant="outline" title={`${formatMoney(credited)} received`}>
-                                {formatMoney(open)} due
-                              </Badge>
+                              <InvoicePayBadge
+                                row={{
+                                  status: inv.status,
+                                  amount: inv.amount,
+                                  amount_paid: allocated,
+                                  balance: open,
+                                }}
+                                title={title}
+                              />
                             );
                           })()}
                         <span className="text-sm font-medium">{entry.title}</span>
                         {(() => {
-                          if (entry.entry_type !== "expense") return null;
+                          if (entry.entry_type !== "expense" || entry.paired_expense_id) return null;
                           const qty = expenseQuantityLabel(
                             projectExpenses.find((row) => row.id === entry.expense_id)?.quantity
                           );
@@ -2171,6 +2475,59 @@ export function PracticeProjectFilePage() {
                         )}
                       </div>
                     </div>
+                    {entry.paired_expense_id
+                      ? (() => {
+                          const company = projectExpenses.find((row) => row.id === entry.expense_id);
+                          const staff = projectExpenses.find((row) => row.id === entry.paired_expense_id);
+                          if (!company || !staff) return null;
+                          return (
+                            <div className="space-y-1.5">
+                              {[
+                                { label: "Company", row: company },
+                                { label: "Staff", row: staff },
+                              ].map((share) => (
+                                <div
+                                  key={share.label}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/40 px-2 py-1.5"
+                                >
+                                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                    <span className="text-sm font-medium">{share.label}</span>
+                                    {share.row.is_refund ? (
+                                      <Badge
+                                        variant="outline"
+                                        className="font-bold tracking-wide border-[hsl(var(--neon-magenta)/0.55)] bg-[hsl(var(--neon-magenta)/0.16)] text-[hsl(var(--neon-magenta))]"
+                                      >
+                                        RF
+                                      </Badge>
+                                    ) : null}
+                                    {share.row.is_refund && share.row.refund_paid ? (
+                                      <Badge
+                                        variant="success"
+                                        className="font-bold"
+                                        title={
+                                          share.row.refund_paid_on
+                                            ? `Paid on ${prettyDate(share.row.refund_paid_on)}`
+                                            : "Refund paid"
+                                        }
+                                      >
+                                        Paid
+                                      </Badge>
+                                    ) : null}
+                                    {share.row.ledger_name ? (
+                                      <span className="rounded-md border border-border bg-background/80 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                                        {share.row.ledger_name}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <span className="text-xs font-semibold tabular-nums">
+                                    {formatMoney(share.row.amount)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()
+                      : null}
                     {isDocumentTrail(entry) && (
                       <div>
                         <Button
@@ -2209,7 +2566,7 @@ export function PracticeProjectFilePage() {
                     {entry.body && (
                       <p className="whitespace-pre-wrap text-sm text-muted-foreground">{entry.body}</p>
                     )}
-                    {entry.entry_type === "expense" && entry.expense_id ? (
+                    {entry.entry_type === "expense" && entry.expense_id && !entry.paired_expense_id ? (
                       <div>
                         <Button
                           type="button"
@@ -2228,7 +2585,12 @@ export function PracticeProjectFilePage() {
                     {entry.entry_type === "expense" &&
                       (() => {
                         const ex = projectExpenses.find((row) => row.id === entry.expense_id);
-                        if (!ex?.supplier_id && !(ex?.is_refund && ex.staff_id)) return null;
+                        const staffEx = entry.paired_expense_id
+                          ? projectExpenses.find((row) => row.id === entry.paired_expense_id)
+                          : ex?.is_refund
+                            ? ex
+                            : null;
+                        if (!ex?.supplier_id && !(staffEx?.is_refund && staffEx.staff_id)) return null;
                         return (
                           <div className="flex flex-wrap gap-3">
                             {ex?.supplier_id ? (
@@ -2240,13 +2602,13 @@ export function PracticeProjectFilePage() {
                                 {ex.supplier_name || ex.vendor_name || "Supplier"} statement
                               </Link>
                             ) : null}
-                            {ex?.is_refund && ex.staff_id ? (
+                            {staffEx?.is_refund && staffEx.staff_id ? (
                               <Link
-                                href={staffFileHref(ex.staff_id)}
+                                href={staffFileHref(staffEx.staff_id)}
                                 className="inline-block text-[11px] text-[hsl(var(--neon-magenta))] underline-offset-2 hover:underline"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                {ex.staff_name || "Staff"} refund
+                                {staffEx.staff_name || "Staff"} refund
                               </Link>
                             ) : null}
                           </div>
@@ -2300,11 +2662,16 @@ export function PracticeProjectFilePage() {
             ))}
           </ol>
         )}
-        <div className="flex justify-center pt-1">
-          <Button type="button" variant="outline" onClick={() => openAdd(addType)}>
-            <Plus className="mr-1 h-4 w-4" />
-            Add to trail
-          </Button>
+        <div ref={trailEndRef} className="flex flex-col items-center gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Button type="button" variant="outline" onClick={() => openAdd(addType)}>
+              <Plus className="mr-1 h-4 w-4" />
+              Add to Trail
+            </Button>
+            <Button type="button" variant="outline" onClick={scrollToPageTop}>
+              Top of Page
+            </Button>
+          </div>
           <p className="text-center text-[11px] text-muted-foreground">Ctrl+Enter opens Add and saves</p>
         </div>
       </section>
@@ -2328,6 +2695,7 @@ export function PracticeProjectFilePage() {
         }
       >
         <div className="space-y-4">
+          {error && <p className="text-sm text-destructive">{error}</p>}
           {!editingEntry && !copyingExpense && (
           <div className="flex flex-wrap gap-2">
             {addTypes
@@ -2392,11 +2760,39 @@ export function PracticeProjectFilePage() {
 
           {addType === "expense" && (
             <div className="space-y-3">
-              <RefundTick
-                checked={expenseRefund}
-                onChange={setExpenseRefund}
-                hint="Date first, then Refund who. The amount stays an expense and is owed back to that person."
-              />
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                  <RefundTick
+                    checked={expenseRefund}
+                    onChange={(next) => {
+                      setExpenseRefund(next);
+                      if (next) setExpenseSplit(false);
+                    }}
+                  />
+                  {!editingEntry && !copyingExpense && (
+                    <RefundTick
+                      label="Split refund"
+                      checked={expenseSplit}
+                      onChange={(next) => {
+                        setExpenseSplit(next);
+                        if (next) setExpenseRefund(false);
+                      }}
+                    />
+                  )}
+                </div>
+                {expenseRefund && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Date first, then Refund who. The amount stays an expense and is owed back to that person.
+                  </p>
+                )}
+                {splittingExpense && (
+                  <p className="text-[11px] text-muted-foreground">
+                    One charge becomes two trail lines. The company share stays a business expense on its ledger.
+                    The staff share is a refund owed to that person and posts to its own ledger. The two shares must
+                    add up to the line total.
+                  </p>
+                )}
+              </div>
               <div className="space-y-1.5">
                 <Label>Date incurred</Label>
                 <Input
@@ -2406,7 +2802,7 @@ export function PracticeProjectFilePage() {
                   onChange={(e) => applyTrailDate(e.target.value, setExpenseDate)}
                 />
               </div>
-              {expenseRefund && (
+              {expenseRefund && !splittingExpense && (
                 <div className="space-y-1.5">
                   <Label>Refund who?</Label>
                   <TypeaheadSelect
@@ -2476,7 +2872,14 @@ export function PracticeProjectFilePage() {
                         placeholder="Florist wholesale, hardware store…"
                         autoFocus
                         onKeyDown={(e) => {
-                          if (e.key !== "Enter") return;
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setAddingExpenseVendor(false);
+                            setNewExpenseVendorName("");
+                            return;
+                          }
+                          if (e.key !== "Enter" || e.ctrlKey || e.metaKey) return;
                           e.preventDefault();
                           void saveNewExpenseVendor();
                         }}
@@ -2513,7 +2916,10 @@ export function PracticeProjectFilePage() {
                     step="0.01"
                     min="0.01"
                     value={expenseQty}
-                    onChange={(e) => setExpenseQty(e.target.value)}
+                    onChange={(e) => {
+                      setExpenseQty(e.target.value);
+                      retargetSplitShares(e.target.value, expenseAmount);
+                    }}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -2523,32 +2929,130 @@ export function PracticeProjectFilePage() {
                     step="0.01"
                     min="0"
                     value={expenseAmount}
-                    onChange={(e) => setExpenseAmount(e.target.value)}
+                    onChange={(e) => {
+                      setExpenseAmount(e.target.value);
+                      retargetSplitShares(expenseQty, e.target.value);
+                    }}
                   />
                 </div>
               </div>
               <p className="text-[11px] text-muted-foreground">
                 How many of the same charge, such as tollgates for the day. The ledger books the line total.
               </p>
-              {parseMoneyInput(expenseQty) > 0 && parseMoneyInput(expenseQty) !== 1 && expenseAmount ? (
+              {(splittingExpense ||
+                (parseMoneyInput(expenseQty) > 0 && parseMoneyInput(expenseQty) !== 1 && expenseAmount)) && (
                 <p className="text-xs font-medium tabular-nums">
-                  Line total{" "}
-                  {formatMoney(roundCents(parseMoneyInput(expenseQty) * parseMoneyInput(expenseAmount)))}
+                  Line total {formatMoney(expenseLineTotal)}
                 </p>
-              ) : null}
-              <div className="space-y-1.5">
-                <Label>Expense ledger</Label>
-                <div className="flex flex-wrap items-start gap-2">
-                  <div className="min-w-0 flex-1">
-                    <TypeaheadSelect
-                      options={expenseLedgers.map((l) => ({ id: String(l.id), label: l.name }))}
-                      value={expenseLedgerId}
-                      onChange={setExpenseLedgerId}
-                      placeholder="Type a ledger…"
-                      emptyMessage="No ledgers match"
-                      aria-label="Expense ledger"
-                    />
+              )}
+              {splittingExpense ? (
+                <div className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-2 rounded-md border p-3">
+                      <p className="text-sm font-medium">Company</p>
+                      <div className="space-y-1.5">
+                        <Label>Company amount</Label>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={splitCompanyAmount}
+                          onChange={(e) => setCompanyShare(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Company ledger</Label>
+                        <TypeaheadSelect
+                          options={expenseLedgers.map((l) => ({ id: String(l.id), label: l.name }))}
+                          value={splitCompanyLedgerId}
+                          onChange={setSplitCompanyLedgerId}
+                          placeholder="Type a ledger…"
+                          emptyMessage="No ledgers match"
+                          aria-label="Company ledger"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-2 rounded-md border p-3">
+                      <p className="text-sm font-medium">Staff</p>
+                      <div className="space-y-1.5">
+                        <Label>Staff amount</Label>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={splitStaffAmount}
+                          onChange={(e) => setStaffShare(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Staff ledger</Label>
+                        <TypeaheadSelect
+                          options={expenseLedgers.map((l) => ({ id: String(l.id), label: l.name }))}
+                          value={splitStaffLedgerId}
+                          onChange={setSplitStaffLedgerId}
+                          placeholder="Type a ledger…"
+                          emptyMessage="No ledgers match"
+                          aria-label="Staff ledger"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Refund who?</Label>
+                        <TypeaheadSelect
+                          options={staffList.map((s) => ({
+                            id: String(s.id),
+                            label: s.name,
+                            hint: [s.known_as && s.known_as !== s.name ? s.known_as : null, s.job_title]
+                              .filter(Boolean)
+                              .join(" · ") || undefined,
+                          }))}
+                          value={expenseStaffId}
+                          onChange={setExpenseStaffId}
+                          placeholder="Type who is owed this refund…"
+                          emptyMessage="No staff match. Add them in the Staff library first."
+                          aria-label="Refund who"
+                        />
+                      </div>
+                    </div>
                   </div>
+                  <p
+                    className={`text-xs tabular-nums ${
+                      splitSharesMatch ? "text-muted-foreground" : "text-destructive"
+                    }`}
+                  >
+                    {splitSharesMatch
+                      ? `Company ${formatMoney(splitCompanyValue)} and staff ${formatMoney(splitStaffValue)} add up to the line total.`
+                      : `Company and staff shares must each be above zero and add up to ${formatMoney(expenseLineTotal)}.`}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <Label>Expense ledger</Label>
+                  <div className="flex flex-wrap items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <TypeaheadSelect
+                        options={expenseLedgers.map((l) => ({ id: String(l.id), label: l.name }))}
+                        value={expenseLedgerId}
+                        onChange={setExpenseLedgerId}
+                        placeholder="Type a ledger…"
+                        emptyMessage="No ledgers match"
+                        aria-label="Expense ledger"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setAddingExpenseLedger(true);
+                        setNewExpenseLedgerName("");
+                      }}
+                    >
+                      Add ledger
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {splittingExpense && (
+                <div>
                   <Button
                     type="button"
                     variant="outline"
@@ -2560,42 +3064,49 @@ export function PracticeProjectFilePage() {
                     Add ledger
                   </Button>
                 </div>
-                {addingExpenseLedger && (
-                  <div className="flex flex-wrap items-end gap-2 pt-1">
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <Label>New ledger name</Label>
-                      <Input
-                        value={newExpenseLedgerName}
-                        onChange={(e) => setNewExpenseLedgerName(e.target.value)}
-                        placeholder="Fuel, Hire, Consumables…"
-                        autoFocus
-                        onKeyDown={(e) => {
-                          if (e.key !== "Enter") return;
+              )}
+              {addingExpenseLedger && (
+                <div className="flex flex-wrap items-end gap-2 pt-1">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Label>New ledger name</Label>
+                    <Input
+                      value={newExpenseLedgerName}
+                      onChange={(e) => setNewExpenseLedgerName(e.target.value)}
+                      placeholder="Fuel, Hire, Consumables…"
+                      autoFocus
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
                           e.preventDefault();
-                          void saveNewExpenseLedger();
-                        }}
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      disabled={!newExpenseLedgerName.trim() || saving}
-                      onClick={() => void saveNewExpenseLedger()}
-                    >
-                      Save ledger
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        setAddingExpenseLedger(false);
-                        setNewExpenseLedgerName("");
+                          e.stopPropagation();
+                          setAddingExpenseLedger(false);
+                          setNewExpenseLedgerName("");
+                          return;
+                        }
+                        if (e.key !== "Enter" || e.ctrlKey || e.metaKey) return;
+                        e.preventDefault();
+                        void saveNewExpenseLedger();
                       }}
-                    >
-                      Cancel
-                    </Button>
+                    />
                   </div>
-                )}
-              </div>
+                  <Button
+                    type="button"
+                    disabled={!newExpenseLedgerName.trim() || saving}
+                    onClick={() => void saveNewExpenseLedger()}
+                  >
+                    Save ledger
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setAddingExpenseLedger(false);
+                      setNewExpenseLedgerName("");
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              )}
               <p className="text-xs text-muted-foreground">
                 Work Flow ledgers. Use Add ledger if the account is not in the list yet.
               </p>
@@ -2607,12 +3118,26 @@ export function PracticeProjectFilePage() {
                     saving ||
                     !expenseDesc.trim() ||
                     !expenseAmount ||
-                    !expenseLedgerId ||
                     !(parseMoneyInput(expenseQty) > 0) ||
-                    (expenseRefund && !expenseStaffId)
+                    (splittingExpense
+                      ? !splitSharesMatch ||
+                        !expenseStaffId ||
+                        !(
+                          (splitCompanyLedgerId && splitStaffLedgerId) ||
+                          (Boolean(addingExpenseLedger && newExpenseLedgerName.trim()) &&
+                            Boolean(splitCompanyLedgerId) !== Boolean(splitStaffLedgerId))
+                        )
+                      : !(expenseLedgerId || (addingExpenseLedger && newExpenseLedgerName.trim())) ||
+                        (expenseRefund && !expenseStaffId))
                   }
                 >
-                  {editingEntry ? "Save expense" : copyingExpense ? "Add this copy" : "Add expense"}
+                  {editingEntry
+                    ? "Save expense"
+                    : copyingExpense
+                      ? "Add this copy"
+                      : splittingExpense
+                        ? "Add split expense"
+                        : "Add expense"}
                 </Button>
                 {editingEntry?.entry_type === "expense" && (
                   <Button
@@ -3265,9 +3790,13 @@ export function PracticeProjectFilePage() {
                       const invoiceTotal = Number(inv.amount) || 0;
                       const settles = selected && open > 0.004 && take + 0.004 >= open;
                       const part = selected && take > 0.004 && !settles;
+                      const canMoveHere =
+                        canMovePayment && !selected && open > 0.004;
                       const canSelect =
                         inv.status !== "void" &&
-                        (selected || (open > 0.004 && (payReceived <= 0 || payRemaining > 0.004)));
+                        (selected ||
+                          canMoveHere ||
+                          (open > 0.004 && (payReceived <= 0 || payRemaining > 0.004)));
                       const partlyPaid = open > 0.004 && open + 0.004 < invoiceTotal;
                       return (
                       <li key={inv.id}>
@@ -3310,7 +3839,17 @@ export function PracticeProjectFilePage() {
                     })
                   )}
                 </ul>
-                <p className="text-[11px] text-muted-foreground">{payHelp}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {payHelp}
+                  {payOrderNote}
+                </p>
+                {project &&
+                  projectInvoices.some((inv) => inv.project_id !== project.id && inv.status !== "void") && (
+                    <p className="text-[11px] text-muted-foreground">
+                      An invoice marked not on this file belongs to this client. Tick it and save to put the
+                      invoice on this project and credit the payment to it.
+                    </p>
+                  )}
               </div>
               <div className="space-y-1.5">
                 <Label>Allocate to ledger (optional)</Label>

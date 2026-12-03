@@ -35,3 +35,12 @@ Thumbs.db
 
 # Local update channel URL (may contain private host) — keep example only
 updates/channel.url
+
+# Local tooling and old build caches
+/node_modules/
+.grok/
+.vscode/
+frontend/.next.old-*/
+
+# Personal statement drops stay on this PC
+samples/fnb/

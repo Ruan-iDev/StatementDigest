@@ -44,7 +44,7 @@ const CARDS: GuideCard[] = [
   {
     n: 2,
     title: "Modules",
-    body: "Ledger Flow is the books — upload, transactions, and reporting. Settings is its own module for profile, look, and the database. Work Flow is clients, products, quotes, invoices, and projects.",
+    body: "You start in Work Flow — clients, products, quotes, invoices, and projects. Ledger Flow (the books), Cabinet Flow (production), and Stone Flow (stone) are separate modules. Settings holds your profile, look, and the database.",
     icon: <LayoutDashboard className="h-5 w-5" />,
     accent: "violet",
   },

@@ -1,0 +1,166 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { formatDate, formatMoney } from "@/lib/utils";
+import { stoneApi } from "@/modules/stone/lib/api";
+import type { StoneJob } from "@/modules/stone/lib/types";
+
+export function StoneJobcardsPage() {
+  const router = useRouter();
+  const [jobs, setJobs] = useState<StoneJob[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    stoneApi.jobs
+      .list()
+      .then(setJobs)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load jobcards"))
+      .finally(() => setReady(true));
+  }, []);
+
+  function openJob(job: StoneJob) {
+    router.push(`/stone/jobcard?id=${job.id}`);
+  }
+
+  async function reloadJobs() {
+    setJobs(await stoneApi.jobs.list());
+  }
+
+  async function duplicateJob(job: StoneJob) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      setError(null);
+      await stoneApi.jobs.duplicate(job.id);
+      await reloadJobs();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not duplicate the jobcard");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function deleteJob(job: StoneJob) {
+    if (busyRef.current) return;
+    if (!window.confirm(`Delete ${job.number}? This removes the jobcard.`)) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      setError(null);
+      await stoneApi.jobs.remove(job.id);
+      await reloadJobs();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not delete the jobcard");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <header className="space-y-1">
+        <Link
+          href="/stone"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="h-3 w-3" />
+          Stone Flow
+        </Link>
+        <p className="text-xs font-medium uppercase tracking-[0.2em] text-[hsl(var(--neon-lime))]">
+          Stone Flow · Jobcards
+        </p>
+        <h1 className="page-title">Jobcards</h1>
+        <p className="text-sm text-muted-foreground">
+          Every stone jobcard, in jobcard number order. A new jobcard is started from the client.
+          Double-click a row to open it.
+        </p>
+      </header>
+
+      {error && <p className="text-sm text-destructive">{error}</p>}
+
+      {!ready && !error ? (
+        <p className="text-sm text-muted-foreground">Opening jobcards…</p>
+      ) : jobs.length === 0 && !error ? (
+        <p className="text-sm text-muted-foreground">No jobcards yet. Open a client and add one.</p>
+      ) : (
+        <div className="space-y-2">
+          {jobs.map((job) => (
+            <Card
+              key={job.id}
+              title="Double-click to open"
+              className="cursor-pointer transition-all hover:border-[hsl(var(--neon-lime)/0.7)] hover:bg-[hsl(var(--neon-lime)/0.08)] hover:shadow-[0_0_20px_hsl(var(--neon-lime)/0.22)]"
+              onDoubleClick={(event) => {
+                const target = event.target as HTMLElement;
+                if (target.closest("button")) return;
+                openJob(job);
+              }}
+            >
+              <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3">
+                <div className="w-24 shrink-0 font-medium">{job.number}</div>
+                <div className="w-40 shrink-0 text-xs text-muted-foreground">
+                  <div>Created {formatDate(job.created_at)}</div>
+                  <div>Last edited {formatDate(job.updated_at)}</div>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    className="font-medium hover:underline"
+                    onClick={() => openJob(job)}
+                  >
+                    {job.client_name}
+                  </button>
+                  <div className="text-xs text-muted-foreground">
+                    {job.job_reference || "No job reference"}
+                  </div>
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-3">
+                  <div className="w-36 text-right">
+                    <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                      Total
+                    </div>
+                    <div className="font-medium tabular-nums">{formatMoney(job.total)}</div>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void duplicateJob(job)}
+                    >
+                      Duplicate
+                    </Button>
+                    <Button type="button" size="sm" variant="outline" onClick={() => openJob(job)}>
+                      Edit
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="text-destructive hover:text-destructive"
+                      disabled={busy}
+                      onClick={() => void deleteJob(job)}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

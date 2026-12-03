@@ -19,7 +19,7 @@ import {
 } from "@/modules/practice/lib/types";
 import { CopiedRefundDateNote, RefundPaidDate } from "@/modules/practice/pages/refund-paid-date";
 import { StaffFormModal } from "@/modules/practice/pages/staff-form";
-import { StaffLoanModal } from "@/modules/practice/pages/staff-loan";
+import { StaffLoanRecordModal } from "@/modules/practice/pages/staff-loan-record";
 
 function todayIso(): string {
   const d = new Date();
@@ -78,8 +78,9 @@ export function PracticeStaffLibraryPage() {
   const [error, setError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PracticeStaff | null>(null);
-  const [loanStaff, setLoanStaff] = useState<PracticeStaff | null>(null);
   const [refundsOpen, setRefundsOpen] = useState(false);
+  const [loanRecordOpen, setLoanRecordOpen] = useState(false);
+  const [loanRecordStaffId, setLoanRecordStaffId] = useState<number | null>(null);
   const [refundRows, setRefundRows] = useState<StaffRefund[]>([]);
   const [refundsLoading, setRefundsLoading] = useState(false);
   const [refundDraftOn, setRefundDraftOn] = useState<Record<string, string>>({});
@@ -171,14 +172,14 @@ export function PracticeStaffLibraryPage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
           <Link
-            href="/practice"
+            href="/practice/admin"
             className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3 w-3" />
-            Work Flow
+            Admin
           </Link>
           <p className="text-xs font-medium uppercase tracking-[0.2em] text-[hsl(var(--neon-cyan))]">
-            Work Flow · People
+            Work Flow · Admin
           </p>
           <h1 className="page-title">Staff</h1>
           <p className="page-subtitle max-w-xl">
@@ -189,6 +190,16 @@ export function PracticeStaffLibraryPage() {
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => setRefundsOpen(true)}>
             Refunds
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setLoanRecordStaffId(null);
+              setLoanRecordOpen(true);
+            }}
+          >
+            Manage staff loans
           </Button>
           <Button
             type="button"
@@ -261,7 +272,10 @@ export function PracticeStaffLibraryPage() {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setLoanStaff(row)}
+                    onClick={() => {
+                      setLoanRecordStaffId(row.id);
+                      setLoanRecordOpen(true);
+                    }}
                   >
                     Staff loan
                   </Button>
@@ -293,11 +307,11 @@ export function PracticeStaffLibraryPage() {
         onSave={save}
       />
 
-      <StaffLoanModal
-        open={loanStaff != null}
-        staffId={loanStaff?.id ?? null}
-        staffName={loanStaff?.name || ""}
-        onClose={() => setLoanStaff(null)}
+      <StaffLoanRecordModal
+        open={loanRecordOpen}
+        initialStaffId={loanRecordStaffId}
+        initialStaffName={rows.find((row) => row.id === loanRecordStaffId)?.name || ""}
+        onClose={() => setLoanRecordOpen(false)}
       />
 
       <StaffRefundsModal

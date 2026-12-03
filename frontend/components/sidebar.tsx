@@ -12,7 +12,7 @@ import {
   LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api";
+import { api, type CloudLinkStatus } from "@/lib/api";
 import { useTheme } from "@/components/theme-provider";
 import { useProfile } from "@/components/profile-provider";
 import { useAuth } from "@/components/auth-provider";
@@ -44,6 +44,7 @@ export function Sidebar() {
   const { username, logout, isGuest } = useAuth();
   const { flags } = useModuleFlags();
   const [unallocatedCount, setUnallocatedCount] = useState(0);
+  const [cloudSync, setCloudSync] = useState<CloudLinkStatus | null>(null);
 
   const refreshUnallocated = useCallback(async () => {
     try {
@@ -64,6 +65,34 @@ export function Sidebar() {
       window.removeEventListener("focus", onFocus);
     };
   }, [refreshUnallocated, active?.id, pathname]);
+
+  const refreshCloudSync = useCallback(async () => {
+    try {
+      setCloudSync(await api.cloudLink.get());
+    } catch {
+      /* the local file still works when this status call fails */
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCloudSync();
+    const id = window.setInterval(() => void refreshCloudSync(), 30000);
+    return () => window.clearInterval(id);
+  }, [refreshCloudSync]);
+
+  const showSyncLine = cloudSync?.mode === "cloud" && cloudSync.live && Boolean(cloudSync.syncing);
+  const heldCount = cloudSync?.held_changes ?? 0;
+
+  const chooseHeld = (choice: "mine" | "cloud") => {
+    void (async () => {
+      try {
+        setCloudSync(await api.cloudLink.chooseHeld(choice));
+        if (choice === "mine") setCloudSync(await api.cloudLink.sync());
+      } catch {
+        /* the row stays held until the cloud can be reached */
+      }
+    })();
+  };
 
   return (
     <aside className="sticky top-0 z-40 flex h-full w-56 shrink-0 flex-col overflow-y-auto border-r border-border/80 bg-card/80 backdrop-blur-md">
@@ -181,6 +210,24 @@ export function Sidebar() {
           <ScrollText className="h-4 w-4 shrink-0 text-[hsl(var(--neon-cyan))]" />
           Terms
         </Link>
+        {showSyncLine ? (
+          <p className="px-2.5 text-[11px] text-muted-foreground">Syncing with Supabase</p>
+        ) : null}
+        {heldCount > 0 ? (
+          <div className="space-y-1 px-2.5">
+            <p className="text-[11px] text-muted-foreground">
+              {heldCount === 1
+                ? "1 record was changed on both computers."
+                : `${heldCount} records were changed on both computers.`}
+            </p>
+            <Button type="button" variant="outline" size="sm" className="h-7 w-full text-[11px]" onClick={() => chooseHeld("mine")}>
+              Keep this PC
+            </Button>
+            <Button type="button" variant="outline" size="sm" className="h-7 w-full text-[11px]" onClick={() => chooseHeld("cloud")}>
+              Keep the cloud copy
+            </Button>
+          </div>
+        ) : null}
         <Button
           variant="ghost"
           size="sm"

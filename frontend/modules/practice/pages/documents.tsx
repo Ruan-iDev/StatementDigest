@@ -11,10 +11,12 @@ import { Badge } from "@/components/ui/badge";
 import { practiceApi } from "@/modules/practice/lib/api";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
 import { InvoiceBatchBar, InvoiceCheck } from "@/modules/practice/pages/invoice-batch";
+import { InvoicePayBadge } from "@/modules/practice/pages/invoice-pay-badge";
 import {
   documentEditorHref,
   documentStatusLabel,
   invoiceBalanceOf,
+  invoicePayLabel,
   moneyNumber,
   type DocumentKind,
   type PracticeDocument,
@@ -44,8 +46,10 @@ export function PracticeDocumentsPage({ kind }: Props) {
   const selectedCount = selected.size;
   const allSelected = rows.length > 0 && selectedCount === rows.length;
   const listFrom = kind === "quote" ? "/practice/quotes" : "/practice/invoices";
-  const unpaidInvoices = isInvoiceList ? rows.filter((row) => !invoiceIsSettled(row)) : [];
-  const paidInvoices = isInvoiceList ? rows.filter((row) => invoiceIsSettled(row)) : [];
+  const unpaidInvoices = isInvoiceList ? rows.filter((row) => invoiceGroup(row) === "unpaid") : [];
+  const partialInvoices = isInvoiceList ? rows.filter((row) => invoiceGroup(row) === "partial") : [];
+  const paidInvoices = isInvoiceList ? rows.filter((row) => invoiceGroup(row) === "paid") : [];
+  const cancelledInvoices = isInvoiceList ? rows.filter((row) => invoiceGroup(row) === "cancelled") : [];
 
   async function load() {
     setRows(await practiceApi.documents.list(kind));
@@ -136,14 +140,19 @@ export function PracticeDocumentsPage({ kind }: Props) {
                 />
               )}
               <span className="font-medium tabular-nums">{row.number}</span>
-              <Badge variant={row.status === "paid" ? "danger" : "outline"}>
-                {documentStatusLabel(row.status)}
-              </Badge>
+              {isInvoiceList ? (
+                <InvoicePayBadge row={row} />
+              ) : (
+                <Badge variant="outline">{documentStatusLabel(row.status)}</Badge>
+              )}
               {row.source_quote_number && (
                 <span className="text-xs text-muted-foreground">from {row.source_quote_number}</span>
               )}
             </div>
             <div className="text-sm">{row.title}</div>
+            {isInvoiceList && row.status === "void" && row.credit_reason && (
+              <div className="text-xs text-muted-foreground">Credit note · {row.credit_reason}</div>
+            )}
             <div className="text-xs text-muted-foreground">
               {[row.party_name, row.project_name, formatDate(row.issued_on), row.income_ledger_name]
                 .filter(Boolean)
@@ -244,12 +253,28 @@ export function PracticeDocumentsPage({ kind }: Props) {
             empty="No unpaid invoices."
             renderRow={(row) => renderDocumentRow(row)}
           />
+          {partialInvoices.length > 0 && (
+            <InvoiceStatusGroup
+              title="Partial Paid"
+              rows={partialInvoices}
+              empty="No part-paid invoices."
+              renderRow={(row) => renderDocumentRow(row)}
+            />
+          )}
           <InvoiceStatusGroup
             title="Paid"
             rows={paidInvoices}
             empty="No paid invoices."
             renderRow={(row) => renderDocumentRow(row)}
           />
+          {cancelledInvoices.length > 0 && (
+            <InvoiceStatusGroup
+              title="Cancelled"
+              rows={cancelledInvoices}
+              empty="No cancelled invoices."
+              renderRow={(row) => renderDocumentRow(row)}
+            />
+          )}
         </div>
       ) : (
         <div className="space-y-2">{rows.map((row) => renderDocumentRow(row))}</div>
@@ -270,8 +295,11 @@ function invoiceMoney(rows: PracticeDocument[]): number {
   return rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
 }
 
-function invoiceIsSettled(row: PracticeDocument): boolean {
-  return row.status === "paid" && invoiceBalanceOf(row) <= 0.004;
+function invoiceGroup(row: PracticeDocument): "paid" | "partial" | "unpaid" | "cancelled" {
+  const key = invoicePayLabel(row).key;
+  if (key === "void") return "cancelled";
+  if (key === "paid" || key === "partial") return key;
+  return "unpaid";
 }
 
 function InvoiceStatusGroup({

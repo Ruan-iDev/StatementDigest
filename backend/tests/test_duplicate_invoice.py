@@ -10,7 +10,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models import UserProfile
-from app.modules.practice.commerce import duplicate_invoice
+from app.modules.practice.commerce import duplicate_invoice, update_document
+from app.modules.practice.schemas import DocumentLineIn, DocumentUpdate
 from app.modules.practice.models import (
     PracticeDocument,
     PracticeDocumentLine,
@@ -205,6 +206,46 @@ def test_duplicate_invoice_is_a_new_unpaid_draft_and_keeps_the_original_payment(
     assert trail.project_id == project.id
     assert trail.title == "Invoice INV-0002"
     assert trail.amount == Decimal("250.00")
+
+
+def test_editing_a_duplicated_invoice_updates_the_paper_trail():
+    db, profile, _project, _ledger, invoice, payment, original_trail, _bare = _session()
+    copy = duplicate_invoice(invoice.id, db, profile.id)
+
+    updated = update_document(
+        copy.id,
+        DocumentUpdate(
+            title="Material deposit",
+            lines=[
+                DocumentLineIn(
+                    item="Doors",
+                    description="Pair of doors",
+                    quantity=Decimal("2"),
+                    unit_price=Decimal("300"),
+                )
+            ],
+        ),
+        db,
+        profile.id,
+    )
+
+    assert updated.amount == Decimal("600.00")
+    trail = (
+        db.query(PracticeEntry)
+        .filter(PracticeEntry.document_id == copy.id, PracticeEntry.entry_type == "invoice")
+        .one()
+    )
+    assert trail.title == "Invoice INV-0002"
+    assert trail.body == "Material deposit"
+    assert trail.amount == Decimal("600.00")
+    original = db.get(PracticeEntry, original_trail.id)
+    assert original is not None
+    assert original.amount == Decimal("250.00")
+    assert original.title == "Invoice INV-0001"
+    receipt = db.get(PracticeEntry, payment.id)
+    assert receipt is not None
+    assert receipt.amount == Decimal("250.00")
+    assert receipt.document_id == invoice.id
 
 
 def test_duplicate_invoice_refuses_a_missing_sales_ledger():

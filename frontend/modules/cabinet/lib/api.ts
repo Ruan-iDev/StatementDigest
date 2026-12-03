@@ -1,5 +1,5 @@
 import { apiRequest } from "@/lib/api";
-import type { CabinetJob, CabinetJobLine, CabinetJobLineWrite, PricingResult } from "@/modules/cabinet/lib/types";
+import type { CabinetJob, CabinetJobLine, CabinetJobLineWrite, NestPlan, PricingResult } from "@/modules/cabinet/lib/types";
 
 export const cabinetApi = {
   jobs: {
@@ -49,8 +49,43 @@ export const cabinetApi = {
         method: "POST",
         body: JSON.stringify({ project_id: projectId, job_ids: jobIds }),
       }),
+    savePlan: (id: number, plan: NestPlan) =>
+      apiRequest<NestPlan>(`/cabinet/jobs/${id}/nest-plan`, {
+        method: "PUT",
+        body: JSON.stringify(plan),
+      }),
     duplicate: (id: number) =>
       apiRequest<CabinetJob>(`/cabinet/jobs/${id}/duplicate`, { method: "POST" }),
     remove: (id: number) => apiRequest<void>(`/cabinet/jobs/${id}`, { method: "DELETE" }),
+  },
+  optimizer: {
+    get: () =>
+      apiRequest<{
+        blade_mm: string | number;
+        trim_length_1_mm: string | number;
+        trim_length_2_mm: string | number;
+        trim_width_1_mm: string | number;
+        trim_width_2_mm: string | number;
+        max_stages: number;
+      }>("/cabinet/optimizer-settings"),
+    save: (body: {
+      blade_mm: number;
+      trim_length_1_mm: number;
+      trim_length_2_mm: number;
+      trim_width_1_mm: number;
+      trim_width_2_mm: number;
+      max_stages: number;
+    }) =>
+      apiRequest<{
+        blade_mm: string | number;
+        trim_length_1_mm: string | number;
+        trim_length_2_mm: string | number;
+        trim_width_1_mm: string | number;
+        trim_width_2_mm: string | number;
+        max_stages: number;
+      }>("/cabinet/optimizer-settings", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
   },
 };

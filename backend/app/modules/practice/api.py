@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import case, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import DATA_DIR, ensure_data_dirs
 from app.database import get_db
@@ -18,12 +18,18 @@ from app.deps import get_active_profile, get_active_profile_id
 from app.models import UserProfile
 from app.modules.practice.manifest import MANIFEST
 from app.modules.practice.commerce import (
+    claim_client_invoices,
     filter_payment_invoice_ids,
     payment_invoice_ids,
     router as commerce_router,
     sync_payment_invoices,
 )
 from app.modules.practice.staff import router as staff_router
+from app.modules.practice.admin_documents import router as admin_documents_router
+from app.modules.practice.project_groups import ensure_group
+from app.modules.practice.project_groups import router as project_groups_router
+from app.modules.practice.budget import router as budget_router
+from app.modules.practice.raw_cost import router as raw_cost_router
 from app.modules.practice.costing import router as costing_router
 from app.modules.practice.ledgers import get_practice_ledger, router as ledgers_router
 from app.modules.practice.products import router as products_router
@@ -31,6 +37,7 @@ from app.modules.practice.templates import router as templates_router
 from app.modules.practice.flags import get_or_create_settings, require_feature
 from app.modules.practice.models import (
     DocumentKind,
+    DocumentStatus,
     EntryType,
     PartyKind,
     PracticeCostingSheet,
@@ -44,8 +51,15 @@ from app.modules.practice.models import (
     PracticeWage,
     ProjectStatus,
 )
-from app.modules.practice.overview import build_workflow_overview, build_workflow_report
+from app.modules.practice.overview import (
+    build_workflow_overview,
+    build_workflow_report,
+    workflow_pl_detail,
+    workflow_project_detail,
+    workflow_supplier_detail,
+)
 from app.modules.practice.report_pdf import workflow_report_pdf
+from app.services.letterhead import letterhead_from_profile
 from app.modules.practice.templates import resolve_issuer
 from app.modules.practice.schemas import (
     EntryCreate,
@@ -60,8 +74,10 @@ from app.modules.practice.schemas import (
     ProjectCreate,
     ProjectDetailOut,
     ProjectOut,
+    ProjectSummaryOut,
     ProjectUpdate,
     WorkflowOverviewOut,
+    WorkflowPlDetailOut,
     WorkflowReportOut,
 )
 
@@ -72,6 +88,10 @@ router.include_router(staff_router)
 router.include_router(products_router)
 router.include_router(ledgers_router)
 router.include_router(costing_router)
+router.include_router(budget_router)
+router.include_router(raw_cost_router)
+router.include_router(admin_documents_router)
+router.include_router(project_groups_router)
 
 _PARTY_KINDS = {k.value for k in PartyKind}
 _PROJECT_STATUSES = {s.value for s in ProjectStatus}
@@ -142,6 +162,7 @@ def _project_out(row: PracticeProject, entry_count: int = 0) -> ProjectOut:
         id=row.id,
         client_id=row.client_id,
         client_name=row.client.name if row.client else None,
+        group_id=row.group_id,
         name=row.name,
         reference=row.reference,
         status=row.status,
@@ -264,12 +285,22 @@ def _invoices_on_project(
         )
         .all()
     )
+    project = _get_project(db, profile_id, project_id)
     by_id = {row.id: row for row in rows}
     on_project = {row.id for row in rows if row.project_id == project_id}
+    claimable = {
+        row.id
+        for row in rows
+        if project.client_id
+        and row.project_id is None
+        and row.party_id == project.client_id
+        and row.status != DocumentStatus.VOID.value
+    }
     chosen = filter_payment_invoice_ids(
         uniq,
         on_project=on_project,
         already_linked=set(already_linked or []),
+        claimable=claimable,
     )
     missing = [invoice_id for invoice_id in chosen if invoice_id not in by_id]
     if missing:
@@ -328,6 +359,7 @@ def practice_status(
             PracticeDocument,
             PracticeDocument.kind == DocumentKind.INVOICE.value,
             PracticeDocument.is_archived.is_(False),
+            PracticeDocument.status != DocumentStatus.VOID.value,
         ),
     )
 
@@ -356,7 +388,91 @@ def practice_reports(
     )
 
 
-_REPORT_VIEWS = {"workflow", "ledgers", "pl", "projects"}
+@router.get("/reports/pl-detail", response_model=WorkflowPlDetailOut)
+def practice_reports_pl_detail(
+    fy_start_year: int | None = Query(default=None),
+    ledger_id: int | None = Query(default=None),
+    unassigned: bool = Query(default=False),
+    ledger_type: str = Query(pattern="^(income|expense)$"),
+    month: str = Query(min_length=5, max_length=7),
+    db: Session = Depends(get_db),
+    profile: UserProfile = Depends(get_active_profile),
+):
+    if unassigned:
+        wanted: int | None = None
+    elif ledger_id is None:
+        raise HTTPException(400, "Choose a ledger")
+    else:
+        wanted = ledger_id
+    try:
+        return workflow_pl_detail(
+            db,
+            profile,
+            fy_start_year=fy_start_year,
+            ledger_id=wanted,
+            ledger_type=ledger_type,
+            month=month,
+        )
+    except ValueError:
+        raise HTTPException(400, "Choose a month in this financial year") from None
+
+
+@router.get("/reports/supplier-detail", response_model=WorkflowPlDetailOut)
+def practice_reports_supplier_detail(
+    fy_start_year: int | None = Query(default=None),
+    vendor: str = Query(default="", max_length=240),
+    blank: bool = Query(default=False),
+    all_vendors: bool = Query(default=False),
+    month: str = Query(min_length=5, max_length=7),
+    db: Session = Depends(get_db),
+    profile: UserProfile = Depends(get_active_profile),
+):
+    try:
+        return workflow_supplier_detail(
+            db,
+            profile,
+            fy_start_year=fy_start_year,
+            vendor=vendor,
+            blank=blank,
+            all_vendors=all_vendors,
+            month=month,
+        )
+    except ValueError:
+        raise HTTPException(400, "Choose a vendor and a month in this financial year") from None
+
+
+@router.get("/reports/project-detail", response_model=WorkflowPlDetailOut)
+def practice_reports_project_detail(
+    calendar_year: int | None = Query(default=None),
+    ledger_id: int | None = Query(default=None),
+    unassigned: bool = Query(default=False),
+    all_ledgers: bool = Query(default=False),
+    ledger_type: str = Query(pattern="^(income|expense)$"),
+    project: str = Query(min_length=1, max_length=20),
+    db: Session = Depends(get_db),
+    profile: UserProfile = Depends(get_active_profile),
+):
+    if all_ledgers or unassigned:
+        wanted: int | None = None
+    elif ledger_id is None:
+        raise HTTPException(400, "Choose a ledger")
+    else:
+        wanted = ledger_id
+    try:
+        return workflow_project_detail(
+            db,
+            profile,
+            calendar_year=calendar_year,
+            ledger_id=wanted,
+            ledger_type=ledger_type,
+            project=project,
+            all_ledgers=all_ledgers,
+        )
+    except ValueError:
+        raise HTTPException(400, "Choose a project in this calendar year") from None
+
+
+_REPORT_VIEWS = {"workflow", "ledgers", "pl", "projects", "suppliers"}
 
 
 @router.get("/reports/pdf")
@@ -378,12 +494,18 @@ def practice_reports_pdf(
     )
     issuer = resolve_issuer(db, profile)
     company = (issuer.trading_name or issuer.name or profile.name or "").strip() or None
-    pdf = workflow_report_pdf(report, view, company=company)
+    pdf = workflow_report_pdf(
+        report,
+        view,
+        company=company,
+        letterhead=letterhead_from_profile(profile),
+    )
     names = {
         "workflow": "workflow",
         "ledgers": "ledgers",
         "pl": "profit-and-loss",
         "projects": "by-project",
+        "suppliers": "by-supplier",
     }
     return Response(
         content=pdf,
@@ -402,6 +524,7 @@ def get_flags(
         ledger_flow_enabled=row.ledger_flow_enabled,
         work_flow_enabled=row.work_flow_enabled,
         cabinet_flow_enabled=row.cabinet_flow_enabled,
+        stone_flow_enabled=row.stone_flow_enabled,
     )
 
 
@@ -423,6 +546,7 @@ def update_flags(
         ledger_flow_enabled=row.ledger_flow_enabled,
         work_flow_enabled=row.work_flow_enabled,
         cabinet_flow_enabled=row.cabinet_flow_enabled,
+        stone_flow_enabled=row.stone_flow_enabled,
     )
 
 
@@ -612,6 +736,44 @@ def list_projects(
     return [_project_out(r, _entry_count(db, profile_id, r.id)) for r in rows]
 
 
+def project_summaries(db: Session, profile_id: int) -> list[ProjectSummaryOut]:
+    """Current project rows only. The paper trail loads when a project is opened."""
+    rows = (
+        db.query(PracticeProject)
+        .options(joinedload(PracticeProject.client))
+        .filter(
+            PracticeProject.user_profile_id == profile_id,
+            PracticeProject.is_archived.is_(False),
+        )
+        .order_by(
+            PracticeProject.reference.asc(),
+            PracticeProject.name.asc(),
+            PracticeProject.id.asc(),
+        )
+        .all()
+    )
+    return [
+        ProjectSummaryOut(
+            id=row.id,
+            name=row.name,
+            reference=row.reference,
+            client_name=row.client.name if row.client else None,
+            status=row.status,
+            is_archived=row.is_archived,
+            updated_at=row.updated_at,
+        )
+        for row in rows
+    ]
+
+
+@router.get("/projects/summary", response_model=list[ProjectSummaryOut])
+def list_project_summaries(
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    return project_summaries(db, profile_id)
+
+
 @router.post("/projects", response_model=ProjectDetailOut, status_code=201)
 def create_project(
     body: ProjectCreate,
@@ -694,6 +856,8 @@ def update_project(
             raise HTTPException(400, "Invalid project status")
     if "client_id" in data:
         _assert_client(db, profile_id, data["client_id"])
+    if "group_id" in data:
+        ensure_group(db, profile_id, data["group_id"])
     if "name" in data and data["name"] is not None:
         data["name"] = data["name"].strip()
     if "reference" in data and data["reference"] is not None:
@@ -722,7 +886,7 @@ def add_entry(
     profile_id: int = Depends(get_active_profile_id),
 ):
     require_feature(db, profile_id, "projects")
-    _get_project(db, profile_id, project_id)
+    project = _get_project(db, profile_id, project_id)
     entry_type = (body.entry_type or EntryType.NOTE.value).strip()
     if entry_type not in _ALL_ENTRY_TYPES:
         raise HTTPException(400, "Unknown entry type")
@@ -743,6 +907,8 @@ def add_entry(
         if document_id is not None and document_id not in document_ids:
             document_ids.insert(0, document_id)
         invoices = _invoices_on_project(db, profile_id, project_id, document_ids)
+        claim_client_invoices(db, profile_id, project, invoices)
+        # Keep tick order. Cash is applied to the first id, then the next.
         document_ids = [row.id for row in invoices]
         document_id = document_ids[0] if document_ids else None
         if body.ledger_id is not None:
@@ -782,7 +948,7 @@ def update_entry(
     profile_id: int = Depends(get_active_profile_id),
 ):
     require_feature(db, profile_id, "projects")
-    _get_project(db, profile_id, project_id)
+    project = _get_project(db, profile_id, project_id)
     row = (
         db.query(PracticeEntry)
         .filter(
@@ -818,6 +984,7 @@ def update_entry(
         invoices = _invoices_on_project(
             db, profile_id, project_id, ids, already_linked=old_invoice_ids
         )
+        claim_client_invoices(db, profile_id, project, invoices)
         ids = [inv.id for inv in invoices]
         data["document_ids"] = ids or None
         data["document_id"] = ids[0] if ids else None
@@ -862,6 +1029,7 @@ def delete_entry(
         )
     wage_id = row.wage_id
     expense_id = row.expense_id
+    paired_expense_id = getattr(row, "paired_expense_id", None)
     travel_id = getattr(row, "travel_id", None)
     costing_id = getattr(row, "costing_id", None)
     payment_ids = payment_invoice_ids(row) if row.entry_type == EntryType.PAYMENT.value else []
@@ -888,10 +1056,12 @@ def delete_entry(
         )
         if wage:
             db.delete(wage)
-    if expense_id:
+    for linked_id in {expense_id, paired_expense_id}:
+        if not linked_id:
+            continue
         expense = (
             db.query(PracticeExpense)
-            .filter(PracticeExpense.id == expense_id, PracticeExpense.user_profile_id == profile_id)
+            .filter(PracticeExpense.id == linked_id, PracticeExpense.user_profile_id == profile_id)
             .first()
         )
         if expense:

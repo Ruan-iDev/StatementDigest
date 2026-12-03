@@ -1,4 +1,4 @@
-/** Same print-preview popup used for quotes, invoices, and supplier statements. */
+/** Retired popup. Print and Export PDF open PdfPreviewModal through usePdfPreview. */
 
 export function openPdfPreview(blob: Blob, title: string): void {
   const pdf = blob.type === "application/pdf" ? blob : new Blob([blob], { type: "application/pdf" });

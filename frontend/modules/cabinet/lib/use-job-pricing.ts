@@ -45,7 +45,9 @@ function pricingPayload(lines: CabinetJobLine[]): PricingPayload {
 
 const emptyPricing: PricingResult = { rows: [], ex_vat: 0, vat: 0, total: 0 };
 
-export function useJobPricing(lines: CabinetJobLine[]) {
+type PriceLines = typeof cabinetApi.jobs.pricing;
+
+export function useJobPricing(lines: CabinetJobLine[], price: PriceLines = cabinetApi.jobs.pricing) {
   const [result, setResult] = useState<PricingResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -62,8 +64,7 @@ export function useJobPricing(lines: CabinetJobLine[]) {
       return;
     }
     setLoading(true);
-    cabinetApi.jobs
-      .pricing(body)
+    price(body)
       .then((priced) => {
         if (token === request.current) {
           setResult(priced);
@@ -78,7 +79,7 @@ export function useJobPricing(lines: CabinetJobLine[]) {
       .finally(() => {
         if (token === request.current) setLoading(false);
       });
-  }, [signature]);
+  }, [signature, price]);
 
   return { result, error, loading };
 }

@@ -14,7 +14,7 @@ import { formatMoney } from "@/lib/utils";
 import { cabinetApi } from "@/modules/cabinet/lib/api";
 import type { CabinetJob } from "@/modules/cabinet/lib/types";
 import { practiceApi } from "@/modules/practice/lib/api";
-import { openPdfPreview } from "@/modules/practice/lib/pdf-preview";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 import type { CostingLine, CostingSheet, PracticeProduct } from "@/modules/practice/lib/types";
 
 type DraftLine = {
@@ -53,8 +53,8 @@ const PRODUCT_TYPE = "Products";
 
 const FAMILY_LABEL: Record<string, string> = {
   timber: "Timber",
-  square_meter: "Square meter",
-  linear_meter: "Linear meter",
+  square_meter: "Square Meter",
+  linear_meter: "Linear Meter",
   quantitative: "Quantitative",
   labour: "Labour",
 };
@@ -249,6 +249,7 @@ function blankLine(key: string): DraftLine {
 
 export function PracticeCostingSheetPage() {
   const router = useRouter();
+  const { openPdf } = usePdfPreview();
   const search = useSearchParams();
   const id = Number(search.get("id") || "");
   const from = search.get("from") || "";
@@ -577,7 +578,7 @@ export function PracticeCostingSheetPage() {
     try {
       setError(null);
       const blob = await practiceApi.costing.pdf(current.id);
-      openPdfPreview(blob, `${current.number} · ${current.title}`);
+      await openPdf(blob, `${current.number} · ${current.title}`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not open the costing sheet");
     }

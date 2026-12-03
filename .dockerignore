@@ -1,0 +1,14 @@
+.git
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/.env.development
+backend/.venv
+backend/.env
+backend/packaging
+desktop
+data
+**/*.db
+**/*.exe
+**/__pycache__
+**/.pytest_cache

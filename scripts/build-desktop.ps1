@@ -14,6 +14,7 @@ param(
     [switch]$SkipApi,
     [switch]$SkipUi,
     [switch]$SkipElectron,
+    [switch]$Installer,
     [string]$UpdateManifestUrl = ""
 )
 
@@ -116,6 +117,11 @@ if (-not $SkipApi) {
         throw "PyInstaller finished but ledgerflow-api.exe was not found in $BuiltApiDir"
     }
 
+    $RuntimeDll = Get-ChildItem -Path $BuiltApiDir -Recurse -Filter "VCRUNTIME140.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $RuntimeDll) {
+        throw "The API build did not include VCRUNTIME140.dll. Another PC would report a missing DLL."
+    }
+
     if (Test-Path $ApiOut) { Remove-Item -Recurse -Force $ApiOut }
     New-Item -ItemType Directory -Force -Path $ApiOut | Out-Null
     Copy-Item -Recurse -Force $BuiltApiDir (Join-Path $ApiOut "ledgerflow-api")
@@ -173,8 +179,13 @@ if (-not $SkipElectron) {
     Push-Location $Desktop
     npm install
 
-    Write-Step "Packaging portable .exe (electron-builder)"
-    npm run dist
+    if ($Installer) {
+        Write-Step "Packaging setup installer (electron-builder)"
+        npm run dist:nsis
+    } else {
+        Write-Step "Packaging portable .exe (electron-builder)"
+        npm run dist
+    }
     if ($LASTEXITCODE -ne 0) {
         Pop-Location
         throw "electron-builder failed with exit code $LASTEXITCODE"
@@ -184,13 +195,17 @@ if (-not $SkipElectron) {
     $Dist = Join-Path $Desktop "dist"
     Write-Host ""
     Write-Host "Build complete." -ForegroundColor Green
-    Write-Host "Look for the portable app under:" -ForegroundColor Green
+    Write-Host "Look for the app under:" -ForegroundColor Green
     Write-Host "  $Dist"
     Get-ChildItem $Dist -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
         Write-Host ("  -> " + $_.FullName + "  (" + [math]::Round($_.Length / 1MB, 1) + " MB)") -ForegroundColor Yellow
     }
     Write-Host ""
-    Write-Host "Send the *Portable*.exe to your tester. Data is stored in their Documents\LedgerFlow\Data."
+    if ($Installer) {
+        Write-Host "Send Flow-Setup-$AppVersion.exe. Running it again replaces the program. Books stay in Documents\LedgerFlow\Data."
+    } else {
+        Write-Host "Send the *Portable*.exe to your tester. Data is stored in their Documents\LedgerFlow\Data."
+    }
 } else {
     Write-Host "Skipping Electron packaging (-SkipElectron)" -ForegroundColor Yellow
 }

@@ -9,6 +9,7 @@ const DEFAULT_FLAGS: PracticeFlags = {
   ledger_flow_enabled: true,
   work_flow_enabled: true,
   cabinet_flow_enabled: true,
+  stone_flow_enabled: true,
 };
 
 function withDefaults(next: Partial<PracticeFlags>): PracticeFlags {
@@ -16,6 +17,7 @@ function withDefaults(next: Partial<PracticeFlags>): PracticeFlags {
     ledger_flow_enabled: next.ledger_flow_enabled ?? true,
     work_flow_enabled: next.work_flow_enabled ?? true,
     cabinet_flow_enabled: next.cabinet_flow_enabled ?? true,
+    stone_flow_enabled: next.stone_flow_enabled ?? true,
   };
 }
 
@@ -23,6 +25,7 @@ export function isAppModuleEnabled(moduleId: string, flags: PracticeFlags): bool
   if (moduleId === "ledger-flow") return flags.ledger_flow_enabled;
   if (moduleId === "work-flow") return flags.work_flow_enabled;
   if (moduleId === "cabinet-flow") return flags.cabinet_flow_enabled;
+  if (moduleId === "stone-flow") return flags.stone_flow_enabled;
   return true;
 }
 

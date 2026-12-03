@@ -18,10 +18,18 @@ contextBridge.exposeInMainWorld("ledgerflowDesktop", {
   windowIsMaximized: () => ipcRenderer.invoke("desktop:windowIsMaximized"),
   setCloseAllowed: (allowed) => ipcRenderer.invoke("desktop:setCloseAllowed", !!allowed),
   isCloseAllowed: () => ipcRenderer.invoke("desktop:isCloseAllowed"),
+  reportClientError: (report) => ipcRenderer.invoke("desktop:reportClientError", report),
   onMaximizedChanged: (callback) => {
     if (typeof callback !== "function") return () => {};
     const handler = (_event, value) => callback(!!value);
     ipcRenderer.on("desktop:maximized-changed", handler);
     return () => ipcRenderer.removeListener("desktop:maximized-changed", handler);
+  },
+  getBootProgress: () => ipcRenderer.invoke("desktop:getBootProgress"),
+  onBootProgress: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const handler = (_event, steps) => callback(steps);
+    ipcRenderer.on("desktop:boot-progress", handler);
+    return () => ipcRenderer.removeListener("desktop:boot-progress", handler);
   },
 });

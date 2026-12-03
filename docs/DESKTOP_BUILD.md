@@ -23,8 +23,8 @@ Tester does **not** need these.
 
 ## Version
 
-Edit root **`VERSION`** (currently `2.1.4`) before building. Footer + Settings + portable filename use that value.  
-Tester file: `desktop/dist/Flow-2.1.4-Portable.exe`  
+Edit root **`VERSION`** (currently `2.1.6`) before building. Footer + Settings + portable filename use that value.  
+Tester file: `desktop/dist/Flow-2.1.6-Portable.exe`  
 In-app updates: see [UPDATES.md](./UPDATES.md).
 
 ## One-command build

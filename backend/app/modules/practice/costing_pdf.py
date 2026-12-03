@@ -9,7 +9,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.modules.practice.costing_math import is_pinned_type, line_list_label
 from app.modules.practice.schemas import CostingSheetOut
@@ -94,6 +94,7 @@ def costing_pdf_bytes(sheet: CostingSheetOut, *, company: str | None = None) -> 
     header = ["Type", "Description", "Qty", "Rate", "Markup", "Total", "Profit"]
 
     for label, lines in blocks:
+        story.append(CondPageBreak(28 * mm))
         data = [[Paragraph(_esc(h), head) for h in header]]
         for line in lines:
             data.append(
@@ -109,7 +110,7 @@ def costing_pdf_bytes(sheet: CostingSheetOut, *, company: str | None = None) -> 
             )
         if len(data) == 1:
             data.append([Paragraph("No lines", cell), "", "", "", "", "", ""])
-        table = Table(data, colWidths=widths, repeatRows=1)
+        table = Table(data, colWidths=widths, repeatRows=1, splitByRow=1, splitInRow=0)
         table.setStyle(
             TableStyle(
                 [

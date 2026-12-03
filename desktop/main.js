@@ -19,10 +19,13 @@ const API_PORT = 8470;
 const UI_HOST = "127.0.0.1";
 const UI_PORT = 3470;
 const HEALTH_URL = `http://${API_HOST}:${API_PORT}/api/health`;
-const UI_URL = `http://${UI_HOST}:${UI_PORT}/`;
+const UI_URL = `http://${UI_HOST}:${UI_PORT}/practice`;
 
 let mainWindow = null;
 let apiProcess = null;
+let apiExit = null;
+let apiSpawnedAt = 0;
+let bootInProgress = false;
 let uiServer = null;
 let shuttingDown = false;
 let quitStarted = false;
@@ -38,6 +41,186 @@ function logsDir() {
     /* first write will fail visibly */
   }
   return dir;
+}
+
+let chosenDataDir = "";
+
+/**
+ * How long one books-folder check may sit before Flow tries the next place.
+ * The check runs in its own process. Documents on a stuck OneDrive folder can
+ * leave a create call unanswered, and that call used to freeze this window.
+ */
+const FOLDER_PROBE_MS = 8000;
+
+const BOOKS_PROBE_SOURCE = `"use strict";
+const fs = require("fs");
+const path = require("path");
+
+function isDir(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch (err) {
+    return false;
+  }
+}
+
+function mkdirOne(p) {
+  try {
+    fs.mkdirSync(p);
+  } catch (err) {
+    if (err && err.code === "EEXIST" && isDir(p)) return;
+    throw err;
+  }
+}
+
+function main() {
+  const dir = process.env.FLOW_BOOKS_DIR || "";
+  if (!dir) throw new Error("missing folder");
+  const parent = path.dirname(dir);
+  const anchor = path.dirname(parent);
+  if (!isDir(anchor)) {
+    throw new Error("parent folder is missing: " + anchor);
+  }
+  mkdirOne(parent);
+  mkdirOne(dir);
+  for (const name of ["uploads", "logos", "certs"]) {
+    mkdirOne(path.join(dir, name));
+  }
+  const probe = path.join(dir, ".write-test");
+  fs.writeFileSync(probe, "ok");
+  fs.unlinkSync(probe);
+}
+
+try {
+  main();
+  process.stdout.write('{"ok":true}\\n');
+} catch (err) {
+  const message = err && err.message ? String(err.message) : String(err);
+  process.stdout.write(JSON.stringify({ ok: false, message }) + "\\n");
+  process.exitCode = 1;
+}
+`;
+
+function booksMarkerPath() {
+  return path.join(app.getPath("appData"), "LedgerFlow", "data-root.txt");
+}
+
+function rememberedBooksFolder() {
+  try {
+    return fs.readFileSync(booksMarkerPath(), "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function rememberBooksFolder(dir) {
+  try {
+    const marker = booksMarkerPath();
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(marker, dir, "utf8");
+  } catch (err) {
+    log("error", `could not remember books folder: ${err && err.message ? err.message : err}`);
+  }
+}
+
+function booksProbeScript() {
+  const file = path.join(app.getPath("temp"), "flow-books-folder-probe.js");
+  fs.writeFileSync(file, BOOKS_PROBE_SOURCE, "utf8");
+  return file;
+}
+
+function pushUnique(list, dir) {
+  if (dir && !list.includes(dir)) list.push(dir);
+}
+
+function probeBooksFolder(dir) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try {
+      child = spawn(process.execPath, [booksProbeScript()], {
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          FLOW_BOOKS_DIR: dir,
+        },
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    let out = "";
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    const timer = setTimeout(() => {
+      if (child.pid) killProcessTreeSync(child.pid);
+      finish(reject, new Error(`no answer after ${FOLDER_PROBE_MS}ms`));
+    }, FOLDER_PROBE_MS);
+    child.stdout.on("data", (chunk) => {
+      out += chunk.toString("utf8");
+    });
+    child.on("error", (err) => finish(reject, err));
+    child.on("exit", () => {
+      const line = out.trim().split(/\r?\n/).pop() || "";
+      let msg = null;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        msg = null;
+      }
+      if (msg && msg.ok) finish(resolve, undefined);
+      else finish(reject, new Error((msg && msg.message) || line || "not writable"));
+    });
+  });
+}
+
+async function flowDataDir() {
+  if (chosenDataDir) return chosenDataDir;
+  const profile = path.join(os.homedir(), "Documents");
+  let known = profile;
+  try {
+    known = app.getPath("documents");
+  } catch {
+    /* the profile Documents folder is the fallback */
+  }
+  const profileData = path.join(profile, "LedgerFlow", "Data");
+  const knownData = path.join(known, "LedgerFlow", "Data");
+  let appData = "";
+  try {
+    appData = path.join(app.getPath("appData"), "LedgerFlow", "Data");
+  } catch {
+    appData = "";
+  }
+  const ordered = [];
+  pushUnique(ordered, rememberedBooksFolder());
+  pushUnique(ordered, profileData);
+  pushUnique(ordered, knownData);
+  pushUnique(ordered, appData);
+
+  const errors = [];
+  for (const dir of ordered) {
+    const started = Date.now();
+    try {
+      await probeBooksFolder(dir);
+      chosenDataDir = dir;
+      rememberBooksFolder(dir);
+      log("info", `books folder ready in ${Date.now() - started}ms ${dir}`);
+      return dir;
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      errors.push(`${dir}: ${message}`);
+      log("error", `books folder skipped after ${Date.now() - started}ms ${dir}: ${message}`);
+    }
+  }
+  const detail = errors.join("\n");
+  log("error", `no writable books folder\n${detail}`);
+  throw new Error(`Flow could not prepare a books folder.\n${detail}`);
 }
 
 function desktopLogPath() {
@@ -88,6 +271,51 @@ function openLogsFolder() {
   } catch {
     /* ignore */
   }
+}
+
+function lastApiError() {
+  try {
+    const lines = fs
+      .readFileSync(apiLogPath(), "utf8")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const useful = lines.filter((line) =>
+      /FileNotFoundError|WinError|OSError|API aborted|could not create|Error:/i.test(line)
+    );
+    const pick = useful.length ? useful[useful.length - 1] : "";
+    return pick.slice(0, 400);
+  } catch {
+    return "";
+  }
+}
+
+function startupFailureMessage() {
+  const dataDir = chosenDataDir || "the books folder was not ready";
+  const detail = lastApiError();
+  if (apiExit) {
+    return [
+      "Flow's data service stopped before the window could open.",
+      "",
+      `Books are stored in:\n${dataDir}`,
+      detail ? `\n${detail}` : "",
+      "",
+      "If Documents is kept in OneDrive, open that Documents folder in Explorer, then open Flow again.",
+    ].join("\n");
+  }
+  if (pidsListeningOnPortSync(API_PORT).length) {
+    return [
+      "Something else is already using port 8470, so Flow's data service could not start.",
+      "",
+      "Close other Flow windows. In Task Manager, end leftover Flow or ledgerflow-api processes. Then open Flow again.",
+    ].join("\n");
+  }
+  return [
+    "Flow's data service did not answer on http://127.0.0.1:8470.",
+    "",
+    `Books are stored in:\n${dataDir}`,
+    detail ? `\n${detail}` : "",
+  ].join("\n");
 }
 
 log(
@@ -363,12 +591,18 @@ function startApi() {
   }
 
   const logFile = apiLogPath();
+  const dataDir = chosenDataDir;
+  if (!dataDir) {
+    throw new Error("Books folder is not ready.");
+  }
+  log("info", `data folder ${dataDir}`);
   const env = {
     ...process.env,
     LEDGERFLOW_HOST: API_HOST,
     LEDGERFLOW_PORT: String(API_PORT),
     LEDGERFLOW_APP_VERSION: app.getVersion(),
     LEDGERFLOW_LOG_FILE: logFile,
+    LEDGERFLOW_DATA: dataDir,
   };
 
   try {
@@ -383,6 +617,8 @@ function startApi() {
   }
 
   log("info", `spawning API ${exePath}`);
+  apiExit = null;
+  apiSpawnedAt = Date.now();
   apiProcess = spawn(exePath, [], {
     env,
     cwd: path.dirname(exePath),
@@ -412,6 +648,7 @@ function startApi() {
 
   apiProcess.on("exit", (code, signal) => {
     const pid = apiProcess && apiProcess.pid;
+    apiExit = { code: code ?? null, signal: signal ?? null };
     apiProcess = null;
     log("warn", `API exit pid=${pid || "?"} code=${code ?? "?"} signal=${signal ?? "none"} shuttingDown=${shuttingDown}`);
     try {
@@ -423,10 +660,13 @@ function startApi() {
     } catch {
       /* ignore */
     }
-    if (!shuttingDown && mainWindow) {
+    // Boot shows one message. This box is for a service that dies after the window is open.
+    if (!shuttingDown && !bootInProgress && mainWindow) {
+      const detail = lastApiError();
       dialog.showErrorBox(
         "Flow API stopped",
         `The local API exited (code ${code ?? "?"} signal ${signal ?? "none"}).\n\n` +
+          (detail ? `${detail}\n\n` : "") +
           "Close the app fully (check Task Manager for leftover Flow processes) and try again.\n\n" +
           `Logs: ${logsDir()}`
       );
@@ -451,10 +691,17 @@ function fetchHealth(timeoutMs = 1500) {
 
 async function waitForApi(attempts = 60, delayMs = 500) {
   for (let i = 0; i < attempts; i++) {
+    if (apiExit) return false;
+    const phase = freshBootPhase();
+    if (phase === "database" || phase === "ready") {
+      setBoot("service", "success");
+      setBoot("database", "working");
+    }
     if (await fetchHealth()) return true;
+    if (apiExit) return false;
     await new Promise((r) => setTimeout(r, delayMs));
   }
-  return false;
+  return !apiExit && (await fetchHealth());
 }
 
 function splashHtmlPath() {
@@ -665,6 +912,8 @@ function createWindow() {
     /* older Electron */
   }
 
+  bindDesktopConsole(mainWindow);
+
   mainWindow.once("ready-to-show", () => {
     if (placement.maximized && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.maximize();
@@ -748,6 +997,64 @@ async function showMainUi() {
 /** Native splash minimum so a quote of the day is readable even if the API boots fast. */
 const SPLASH_MIN_MS = 6000;
 
+const BOOT_ORDER = [
+  { id: "computer", label: "Checking this computer" },
+  { id: "folder", label: "Preparing your books folder" },
+  { id: "service", label: "Starting Flow" },
+  { id: "database", label: "Creating the database" },
+  { id: "open", label: "Opening Flow" },
+];
+const bootState = Object.fromEntries(BOOT_ORDER.map((step) => [step.id, "pending"]));
+
+function bootPayload() {
+  return BOOT_ORDER.map((step, index) => ({
+    step: index + 1,
+    id: step.id,
+    label: step.label,
+    state: bootState[step.id],
+  }));
+}
+
+function publishBoot() {
+  const payload = bootPayload();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send("desktop:boot-progress", payload);
+}
+
+function setBoot(id, state) {
+  if (!Object.prototype.hasOwnProperty.call(bootState, id)) return;
+  if (bootState[id] === state) return;
+  if (bootState[id] === "success" && state !== "failed") return;
+  bootState[id] = state;
+  publishBoot();
+}
+
+async function showBoot(id, state) {
+  setBoot(id, state);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+}
+
+function failCurrentBootStep() {
+  const working = BOOT_ORDER.find((step) => bootState[step.id] === "working");
+  const pending = BOOT_ORDER.find((step) => bootState[step.id] === "pending");
+  const target = working || pending;
+  if (target) setBoot(target.id, "failed");
+}
+
+function freshBootPhase() {
+  if (!chosenDataDir || !apiSpawnedAt) return "";
+  const file = path.join(chosenDataDir, "boot.status");
+  try {
+    const stamp = fs.statSync(file).mtimeMs;
+    if (stamp + 1000 < apiSpawnedAt) return "";
+    const text = fs.readFileSync(file, "utf8").trim();
+    if (text === "starting" || text === "database" || text === "ready") return text;
+  } catch {
+    /* the service has not written a step yet */
+  }
+  return "";
+}
+
 function failStart(title, message) {
   logError(title, new Error(message));
   dialog.showErrorBox(
@@ -763,38 +1070,51 @@ async function boot() {
   try {
     await createWindow();
     log("info", "splash window created");
+    await showBoot("computer", "working");
 
     await freeApiPort();
     await freePort(UI_PORT, "UI");
+    await showBoot("computer", "success");
+    await showBoot("folder", "working");
+    await flowDataDir();
+    await showBoot("folder", "success");
+    await showBoot("service", "working");
 
+    bootInProgress = true;
     startApi();
     await startUiServer();
+    if (apiExit) {
+      bootInProgress = false;
+      failCurrentBootStep();
+      failStart("Flow failed to start", startupFailureMessage());
+      await quitApp();
+      return;
+    }
+    await showBoot("service", "success");
+    await showBoot("database", "working");
 
     log("info", "waiting for API health");
     const ok = await waitForApi(90, 500);
-    if (!ok || (apiProcess && apiProcess.exitCode != null)) {
-      failStart(
-        "Flow failed to start",
-        "The local API did not become healthy on http://127.0.0.1:8470.\n\n" +
-          "1) Close every Flow window\n" +
-          "2) In Task Manager, end leftover Flow / ledgerflow-api / node processes\n" +
-          "3) Open the app again\n\n" +
-          "A common cause is the local dev server already using ports 3470 / 8470."
-      );
+    if (!ok || apiExit) {
+      bootInProgress = false;
+      failCurrentBootStep();
+      failStart("Flow failed to start", startupFailureMessage());
       await quitApp();
       return;
     }
     log("info", "API health OK");
+    await showBoot("database", "success");
+    await showBoot("open", "working");
 
     await new Promise((r) => setTimeout(r, 500));
-    if (!(await fetchHealth()) || (apiProcess && apiProcess.exitCode != null)) {
-      failStart(
-        "Flow failed to start",
-        "The local API started then stopped. Check that Documents\\LedgerFlow\\Data is writable."
-      );
+    if (apiExit || !(await fetchHealth())) {
+      bootInProgress = false;
+      failCurrentBootStep();
+      failStart("Flow failed to start", startupFailureMessage());
       await quitApp();
       return;
     }
+    bootInProgress = false;
 
     const elapsed = Date.now() - bootStartedAt;
     const hold = Math.max(0, SPLASH_MIN_MS - elapsed);
@@ -802,10 +1122,13 @@ async function boot() {
       await new Promise((r) => setTimeout(r, hold));
     }
 
+    await showBoot("open", "success");
     await showMainUi();
     log("info", `main UI loaded ${UI_URL}`);
   } catch (err) {
+    failCurrentBootStep();
     failStart("Flow failed to start", String(err?.message || err));
+    bootInProgress = false;
     await quitApp();
   }
 }
@@ -902,7 +1225,36 @@ async function quitApp() {
   app.exit(0);
 }
 
+function clipLog(value, max) {
+  const text = String(value || "").replace(/\s+$/g, "");
+  if (text.length <= max) return text;
+  return `${text.slice(0, max)}\n…`;
+}
+
+/** F12 and Ctrl+Shift+I open the Chromium console in its own window. */
+function bindDesktopConsole(win) {
+  win.webContents.on("before-input-event", (event, input) => {
+    if (!input || input.type !== "keyDown") return;
+    const key = String(input.key || "");
+    const f12 = key === "F12";
+    const chord = !!input.control && !!input.shift && key.toLowerCase() === "i";
+    if (!f12 && !chord) return;
+    event.preventDefault();
+    if (win.isDestroyed()) return;
+    const contents = win.webContents;
+    if (contents.isDevToolsOpened()) contents.closeDevTools();
+    else contents.openDevTools({ mode: "detach" });
+  });
+
+  win.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    if (typeof level !== "number" || level < 3) return;
+    const where = sourceId ? ` (${sourceId}:${line})` : "";
+    log("error", `console ${clipLog(message, 2000)}${where}`);
+  });
+}
+
 function registerIpc() {
+  ipcMain.handle("desktop:getBootProgress", () => bootPayload());
   ipcMain.handle("desktop:getVersion", () => app.getVersion());
 
   ipcMain.handle("desktop:openExternal", async (_evt, url) => {
@@ -948,6 +1300,24 @@ function registerIpc() {
   ipcMain.handle("desktop:openLogs", () => {
     openLogsFolder();
     return logsDir();
+  });
+
+  ipcMain.handle("desktop:reportClientError", (_evt, report) => {
+    const body = report && typeof report === "object" ? report : {};
+    const message = clipLog(body.message, 2000) || "Unknown client error";
+    const stack = clipLog(body.stack, 6000);
+    const page = clipLog(body.page, 500);
+    const at = clipLog(body.at, 40) || new Date().toISOString();
+    const block = [`${at} [CLIENT] ${message}`, page ? `Page: ${page}` : "", stack]
+      .filter(Boolean)
+      .join("\n");
+    log("error", `client ${message}`);
+    try {
+      fs.appendFileSync(path.join(logsDir(), "renderer.log"), `${block}\n\n`, "utf8");
+    } catch (err) {
+      logError("could not write renderer.log", err);
+    }
+    return true;
   });
 
   /**

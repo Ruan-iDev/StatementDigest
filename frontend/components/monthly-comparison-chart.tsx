@@ -7,6 +7,7 @@ import { cn, formatMoney } from "@/lib/utils";
 import { Select } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 const CHART_TYPE_KEY = "ledgerflow-monthly-chart-type";
@@ -354,6 +355,7 @@ export function MonthlyComparisonChart() {
   const [error, setError] = useState<string | null>(null);
   const [chartType, setChartType] = useState<ChartType>("grouped");
   const [exporting, setExporting] = useState(false);
+  const { openPdf } = usePdfPreview();
 
   useEffect(() => {
     setChartType(loadChartType());
@@ -393,9 +395,11 @@ export function MonthlyComparisonChart() {
     setExporting(true);
     setError(null);
     try {
-      await api.reports.downloadMonthlyOverviewPdf(
+      const blob = await api.reports.downloadMonthlyOverviewPdf(
         primaryFy != null ? { fy_start_year: primaryFy } : {}
       );
+      const yearLabel = data?.primary_label ? ` · ${data.primary_label}` : "";
+      await openPdf(blob, `Monthly overview${yearLabel}`);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "PDF export failed");
     } finally {
@@ -449,10 +453,10 @@ export function MonthlyComparisonChart() {
               className="h-7 gap-1 px-2 text-[11px]"
               disabled={loading || exporting || !data}
               onClick={() => void exportPdf()}
-              title="Download landscape PDF for meetings"
+              title="Open the landscape PDF preview"
             >
               <FileDown className="h-3.5 w-3.5" />
-              {exporting ? "Exporting…" : "Export PDF"}
+              {exporting ? "Opening…" : "Export PDF"}
             </Button>
           </div>
         </div>

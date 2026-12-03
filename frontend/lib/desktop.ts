@@ -20,6 +20,13 @@ export type DesktopBridge = {
   /** When false, window close is blocked until the user logs out (data lock). */
   setCloseAllowed?: (allowed: boolean) => Promise<void> | void;
   isCloseAllowed?: () => Promise<boolean> | boolean;
+  /** Writes a renderer crash into Documents\LedgerFlow\logs\renderer.log. */
+  reportClientError?: (report: {
+    message: string;
+    stack?: string;
+    page?: string;
+    at?: string;
+  }) => Promise<void> | void;
 };
 
 declare global {

@@ -1,6 +1,6 @@
 # Decisions log
 
-**Last updated:** 2026-09-30 · Cabinet Flow brief  
+**Last updated:** 2026-11-23 · local file, background sync, s- document numbers  
 
 Record **agreed** product/tech decisions so we don’t re-debate after session drops.  
 Format: date · decision · why · status.
@@ -11,6 +11,7 @@ Format: date · decision · why · status.
 
 | Date | Decision | Why | Status |
 |------|----------|-----|--------|
+| 2026-11-23 | Working books stay in the local SQLite file. A live Supabase link copies changed rows in the background, about every 10 minutes. Sign-in and log out run a full check with a spinner. If that check cannot reach the cloud, a new quote, invoice, or RFQ is numbered `s-QTE-001`, `s-INV-001`, or `s-RFQ-001` until a later sync replaces the tag with the next real number | Every request on remote Postgres made the app slow, and two PCs could take the same invoice number | Agreed. In the dev server. Not in the v2.1.6 installer |
 | 2026-07-31 | Dashboard hubs: Upload, Transactions, Reporting, Settings | Simpler than many nav items | Agreed |
 | 2026-07-31 | Settings contains: Bank profiles, Ledgers, Rules (+ prefs) | Setup tools nested under Settings | Agreed |
 | 2026-07-31 | Soft grey UI + neon section accents | Finance apps feel lifeless | Agreed (implemented v1) |

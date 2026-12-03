@@ -16,6 +16,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.graphics.shapes import Circle, Drawing, Line, Rect, String
 from reportlab.platypus import (
+    CondPageBreak,
     Flowable,
     HRFlowable,
     Image,
@@ -180,6 +181,15 @@ def _letterhead_flowables(letterhead: PdfLetterhead, page_width: float) -> list:
     ]
 
 
+def fit_col_widths(widths: list[float], usable: float) -> list[float]:
+    """Scale a row of columns so the table stays inside the page, including the print margin."""
+    total = float(sum(widths))
+    if usable <= 0 or total <= usable + 0.5:
+        return list(widths)
+    scale = usable / total
+    return [width * scale for width in widths]
+
+
 def _escape(s: str) -> str:
     return (
         (s or "")
@@ -246,12 +256,24 @@ def _simple_amount_table(
         styles = getSampleStyleSheet()
         return [Paragraph("<i>No activity in this section.</i>", styles["Normal"]), Spacer(1, 6)]
 
+    name_style = ParagraphStyle(
+        "AmtName",
+        fontName="Helvetica",
+        fontSize=8,
+        leading=10,
+        textColor=colors.HexColor("#0f172a"),
+    )
+    usable = A4[0] - 30 * mm
+
+    def name_cell(value: str):
+        return Paragraph(_escape(value), name_style)
+
     if with_budget:
         data = [["Ledger", "Actual", "Budget", "Variance", "% Budget", "Status"]]
         for line in lines:
             data.append(
                 [
-                    line.ledger_name,
+                    name_cell(line.ledger_name),
                     _money(line.amount, currency),
                     _money(line.budget, currency) if line.budget is not None else "—",
                     _money(line.variance, currency) if line.variance is not None else "—",
@@ -260,17 +282,20 @@ def _simple_amount_table(
                 ]
             )
         data.append([total_label, _money(total, currency), "", "", "", ""])
-        col_widths = [70 * mm, 28 * mm, 28 * mm, 28 * mm, 18 * mm, 18 * mm]
+        col_widths = fit_col_widths(
+            [70 * mm, 28 * mm, 28 * mm, 28 * mm, 18 * mm, 18 * mm],
+            usable,
+        )
         status_col = 5
     else:
         data = [["Ledger", "Amount"]]
         for line in lines:
-            data.append([line.ledger_name, _money(line.amount, currency)])
+            data.append([name_cell(line.ledger_name), _money(line.amount, currency)])
         data.append([total_label, _money(total, currency)])
-        col_widths = [120 * mm, 50 * mm]
+        col_widths = fit_col_widths([120 * mm, 50 * mm], usable)
         status_col = None
 
-    table = Table(data, colWidths=col_widths, repeatRows=1)
+    table = Table(data, colWidths=col_widths, repeatRows=1, splitByRow=1, splitInRow=0)
     style_cmds = [
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTSIZE", (0, 0), (-1, -1), 8),
@@ -335,6 +360,11 @@ def generate_period_report_pdf(
     if letterhead:
         story.extend(_letterhead_flowables(letterhead, usable_w))
 
+    def section(text: str) -> None:
+        # Start a heading on the next page when there is no room for it and a few rows.
+        story.append(CondPageBreak(32 * mm))
+        story.append(Paragraph(text, st["section"]))
+
     story.append(Paragraph(_escape(title), st["title"]))
     story.append(
         Paragraph(
@@ -352,7 +382,7 @@ def generate_period_report_pdf(
                 st["highlight"],
             )
         )
-        story.append(Paragraph("Income / receipts by ledger", st["section"]))
+        section("Income / receipts by ledger")
         story.extend(
             _simple_amount_table(
                 report.income_lines,
@@ -370,7 +400,7 @@ def generate_period_report_pdf(
                 st["highlight"],
             )
         )
-        story.append(Paragraph("Expenses by ledger", st["section"]))
+        section("Expenses by ledger")
         story.extend(
             _simple_amount_table(
                 report.expense_lines,
@@ -395,7 +425,7 @@ def generate_period_report_pdf(
                 )
             )
         else:
-            story.append(Paragraph("Budget vs actual (ledgers with budgets)", st["section"]))
+            section("Budget vs actual (ledgers with budgets)")
             story.extend(
                 _simple_amount_table(
                     budget_lines,
@@ -413,7 +443,12 @@ def generate_period_report_pdf(
             ["Outflows (expenses)", _money(report.total_expenses, report.currency)],
             ["Net cash movement", _money(report.net_result, report.currency)],
         ]
-        sum_table = Table(sum_data, colWidths=[100 * mm, 70 * mm])
+        sum_table = Table(
+            sum_data,
+            colWidths=fit_col_widths([100 * mm, 70 * mm], usable_w),
+            splitByRow=1,
+            splitInRow=0,
+        )
         net_color = (
             colors.HexColor("#16a34a") if report.net_result >= 0 else colors.HexColor("#dc2626")
         )
@@ -439,7 +474,7 @@ def generate_period_report_pdf(
         story.append(sum_table)
         story.append(Spacer(1, 10))
         if report.income_lines:
-            story.append(Paragraph("Inflows by ledger", st["section"]))
+            section("Inflows by ledger")
             story.extend(
                 _simple_amount_table(
                     report.income_lines,
@@ -449,7 +484,7 @@ def generate_period_report_pdf(
                 )
             )
         if report.expense_lines:
-            story.append(Paragraph("Outflows by ledger", st["section"]))
+            section("Outflows by ledger")
             story.extend(
                 _simple_amount_table(
                     report.expense_lines,
@@ -460,7 +495,7 @@ def generate_period_report_pdf(
             )
         if report.other_lines:
             other_total = sum((x.amount for x in report.other_lines), Decimal("0"))
-            story.append(Paragraph("Transfers / capital / other", st["section"]))
+            section("Transfers / capital / other")
             story.extend(
                 _simple_amount_table(
                     report.other_lines,
@@ -472,7 +507,7 @@ def generate_period_report_pdf(
 
     else:
         # Full classic P&L
-        story.append(Paragraph("Income", st["section"]))
+        section("Income")
         story.extend(
             _simple_amount_table(
                 report.income_lines,
@@ -482,7 +517,7 @@ def generate_period_report_pdf(
                 with_budget=True,
             )
         )
-        story.append(Paragraph("Expenses", st["section"]))
+        section("Expenses")
         story.extend(
             _simple_amount_table(
                 report.expense_lines,
@@ -494,7 +529,7 @@ def generate_period_report_pdf(
         )
         if report.other_lines:
             other_total = sum((x.amount for x in report.other_lines), Decimal("0"))
-            story.append(Paragraph("Transfers / Capital / Other", st["section"]))
+            section("Transfers / Capital / Other")
             story.extend(
                 _simple_amount_table(
                     report.other_lines,
@@ -509,7 +544,9 @@ def generate_period_report_pdf(
         )
         net_table = Table(
             [["Net Profit / (Loss)", _money(report.net_result, report.currency)]],
-            colWidths=[130 * mm, 60 * mm],
+            colWidths=fit_col_widths([130 * mm, 60 * mm], usable_w),
+            splitByRow=1,
+            splitInRow=0,
         )
         net_table.setStyle(
             TableStyle(
@@ -527,7 +564,7 @@ def generate_period_report_pdf(
                 ]
             )
         )
-        story.append(Spacer(1, 12))
+        story.append(CondPageBreak(18 * mm))
         story.append(net_table)
 
     story.append(Spacer(1, 16))
@@ -705,7 +742,7 @@ def generate_pl_matrix_pdf(
     data.append([""] * (1 + n_amt))
     row_kinds.append("dbl")
 
-    table = Table(data, colWidths=col_widths, repeatRows=1)
+    table = Table(data, colWidths=col_widths, repeatRows=1, splitByRow=1, splitInRow=0)
 
     grey_header = colors.HexColor("#e2e8f0")
     grey_section = colors.HexColor("#f1f5f9")
@@ -984,7 +1021,7 @@ def generate_monthly_overview_pdf(
     first_w = 18 * mm
     rest_w = (usable_w - first_w) / (n_cols - 1)
     col_w = [first_w] + [rest_w] * (n_cols - 1)
-    table = Table(data, colWidths=col_w, repeatRows=1)
+    table = Table(data, colWidths=col_w, repeatRows=1, splitByRow=1, splitInRow=0)
     table.setStyle(
         TableStyle(
             [

@@ -13,6 +13,7 @@ import { currencySymbol } from "@/lib/currencies";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { PlDrilldownModal, type PlDrillTarget } from "@/components/pl-drilldown-modal";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 
 /** First/last calendar day for YYYY-MM */
 function monthDateBounds(ym: string): { from: string; to: string } {
@@ -295,6 +296,7 @@ export function PlMatrixView({
   const [report, setReport] = useState<PLMatrixReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { openPdf } = usePdfPreview();
 
   useEffect(() => {
     if (!controlled) return;
@@ -339,9 +341,10 @@ export function PlMatrixView({
     setExporting(true);
     setError(null);
     try {
-      await api.reports.downloadPlPdf({
+      const blob = await api.reports.downloadPlPdf({
         fy_start_year: report.fy_start_year,
       });
+      await openPdf(blob, `Profit and loss · ${report.label}`);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "PDF export failed");
     } finally {
@@ -431,7 +434,7 @@ export function PlMatrixView({
               disabled={loading || exporting}
             >
               <FileDown className="h-3.5 w-3.5" />
-              {exporting ? "Exporting…" : "Export PDF"}
+              {exporting ? "Opening…" : "Export PDF"}
             </Button>
           </div>
 

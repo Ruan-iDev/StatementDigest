@@ -50,16 +50,25 @@ from app.modules.practice.schemas import (
     DocumentLineIn,
     DocumentLineOut,
     DocumentOut,
+    DocumentReceiptOut,
+    DocumentSummaryOut,
     DocumentPrepareOut,
     DocumentPreviewOut,
     DocumentPreviewPage,
     DocumentUpdate,
     ExpenseCreate,
     ExpenseOut,
+    ExpenseSplitCreate,
     ExpenseUpdate,
+    CreditNoteIn,
     InvoiceFromQuote,
     InvoicePaymentReceived,
     NoteImageOut,
+    ClientStatementAllocation,
+    ClientStatementInvoice,
+    ClientStatementOut,
+    ClientStatementPayment,
+    ClientStatementTotals,
     PartyOut,
     ProjectOut,
     ProjectStatementOut,
@@ -296,6 +305,10 @@ def _document_out(db: Session, row: PracticeDocument) -> DocumentOut:
         for ln in (row.lines or [])
     ]
     paid, balance = _paid_and_balance(db, row)
+    receipts = [
+        DocumentReceiptOut(occurred_on=when, amount=amount)
+        for when, amount in invoice_receipt_lines(db, row)
+    ]
     return DocumentOut(
         id=row.id,
         kind=row.kind,
@@ -304,6 +317,7 @@ def _document_out(db: Session, row: PracticeDocument) -> DocumentOut:
         amount=_money(row.amount),
         amount_paid=paid,
         balance=balance,
+        receipts=receipts,
         issued_on=row.issued_on,
         due_on=row.due_on,
         party_id=row.party_id,
@@ -315,6 +329,7 @@ def _document_out(db: Session, row: PracticeDocument) -> DocumentOut:
         source_quote_id=row.source_quote_id,
         source_quote_number=source_number,
         status=row.status,
+        credit_reason=(getattr(row, "credit_reason", None) or "").strip() or None,
         notes=row.notes,
         notes_json=getattr(row, "notes_json", None),
         vat_enabled=bool(getattr(row, "vat_enabled", False)),
@@ -398,16 +413,51 @@ def _sync_expense_trail(db: Session, profile_id: int, row: PracticeExpense) -> N
         db.query(PracticeEntry)
         .filter(
             PracticeEntry.user_profile_id == profile_id,
-            PracticeEntry.expense_id == row.id,
+            (PracticeEntry.expense_id == row.id) | (PracticeEntry.paired_expense_id == row.id),
         )
         .first()
     )
     if not trail:
         return
+    if trail.paired_expense_id and trail.expense_id:
+        company = db.get(PracticeExpense, trail.expense_id)
+        staff = db.get(PracticeExpense, trail.paired_expense_id)
+        if company and staff:
+            trail.amount = _money(company.amount) + _money(staff.amount)
+            trail.body = _expense_trail_body(company.vendor_name, company.notes, None, None)
+            trail.occurred_on = company.incurred_on
+            return
     trail.title = row.description
     trail.body = _expense_trail_body(row.vendor_name, row.notes, row.quantity, row.unit_amount)
     trail.amount = row.amount
     trail.occurred_on = row.incurred_on
+
+
+def _sync_document_trail(db: Session, profile_id: int, row: PracticeDocument) -> None:
+    """Rewrite quote, invoice, and RFQ paper-trail lines from the document.
+
+    Duplicate stores the amount and title once. A later edit has to update those
+    lines, or the project file keeps the original invoice.
+    """
+    label = _kind_label(row.kind)
+    amount = None if row.kind == DocumentKind.RFQ.value else row.amount
+    entries = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.user_profile_id == profile_id,
+            PracticeEntry.document_id == row.id,
+            PracticeEntry.entry_type.in_(
+                [EntryType.QUOTE.value, EntryType.INVOICE.value, EntryType.RFQ.value]
+            ),
+        )
+        .all()
+    )
+    for entry in entries:
+        entry.title = f"{label} {row.number}"
+        entry.body = row.title
+        entry.amount = amount
+        if row.issued_on:
+            entry.occurred_on = row.issued_on
 
 
 def _trail(
@@ -421,6 +471,7 @@ def _trail(
     document_id: int | None = None,
     document_ids: list[int] | None = None,
     expense_id: int | None = None,
+    paired_expense_id: int | None = None,
     travel_id: int | None = None,
     occurred_on: date | None = None,
 ) -> None:
@@ -437,6 +488,7 @@ def _trail(
             document_id=first,
             document_ids=ids,
             expense_id=expense_id,
+            paired_expense_id=paired_expense_id,
             travel_id=travel_id,
             occurred_on=occurred_on or date.today(),
             created_at=datetime.utcnow(),
@@ -484,58 +536,135 @@ def filter_payment_invoice_ids(
     *,
     on_project: set[int],
     already_linked: set[int],
+    claimable: set[int] | None = None,
 ) -> list[int]:
     """Invoices a receipt on a project file may name.
 
-    A new receipt can only name invoices on this file. Editing one can keep
+    A new receipt can name invoices already on this file, and invoices for
+    this project's client that are not on any file yet. Editing one can keep
     an invoice that was later delinked, so the receipt stays allocated.
     """
+    free = claimable or set()
     chosen: list[int] = []
     for invoice_id in requested:
         if invoice_id in chosen:
             continue
-        if invoice_id in on_project or invoice_id in already_linked:
+        if invoice_id in on_project or invoice_id in already_linked or invoice_id in free:
             chosen.append(invoice_id)
             continue
         raise HTTPException(404, "Invoice not found on this project file")
     return chosen
 
 
+def claim_client_invoices(
+    db: Session,
+    profile_id: int,
+    project: PracticeProject,
+    invoices: list[PracticeDocument],
+) -> None:
+    """Put this client's unassigned invoices on the file a receipt just named.
+
+    The receipt is being saved on this project, so the invoice belongs here.
+    An invoice already on a file is left where it is.
+    """
+    if not project.client_id:
+        return
+    for invoice in invoices:
+        if invoice.project_id is not None:
+            continue
+        if invoice.party_id != project.client_id:
+            continue
+        if invoice.kind != DocumentKind.INVOICE.value:
+            continue
+        if invoice.status == DocumentStatus.VOID.value:
+            continue
+        invoice.project_id = project.id
+        invoice.updated_at = datetime.utcnow()
+        label = _kind_label(invoice.kind)
+        _trail(
+            db,
+            profile_id,
+            project.id,
+            invoice.kind,
+            f"{label} {invoice.number}",
+            invoice.title,
+            None if invoice.kind == DocumentKind.RFQ.value else invoice.amount,
+            document_id=invoice.id,
+            occurred_on=invoice.issued_on,
+        )
+
+
+def _credit_receipt(
+    invoice_amounts: dict[int, Decimal],
+    credits: dict[int, Decimal],
+    raw_amount: Decimal,
+    raw_ids: list[int],
+) -> list[tuple[int, Decimal]]:
+    """Apply one receipt and return each (invoice, amount) it actually credited.
+
+    A receipt linked to one invoice credits its full amount there, even when
+    that is only a part payment or an overpayment. A receipt linked to several
+    invoices fills each outstanding balance in the order they were ticked
+    until the cash is used. That order is the stored document_ids order.
+    """
+    linked: list[int] = []
+    for invoice_id in raw_ids:
+        if invoice_id in invoice_amounts and invoice_id not in linked:
+            linked.append(invoice_id)
+    applied: list[tuple[int, Decimal]] = []
+    if not linked:
+        return applied
+    cash = _money(raw_amount)
+    if cash <= 0:
+        return applied
+    if len(linked) == 1:
+        invoice_id = linked[0]
+        credits[invoice_id] = _money(credits[invoice_id] + cash)
+        applied.append((invoice_id, cash))
+        return applied
+    for invoice_id in linked:
+        if cash <= 0:
+            break
+        outstanding = _money(invoice_amounts[invoice_id] - credits[invoice_id])
+        if outstanding <= 0:
+            continue
+        take = outstanding if outstanding <= cash else cash
+        credits[invoice_id] = _money(credits[invoice_id] + take)
+        cash = _money(cash - take)
+        applied.append((invoice_id, take))
+    return applied
+
+
 def allocate_invoice_credits(
     invoice_amounts: dict[int, Decimal],
     payments: list[tuple[Decimal, list[int]]],
 ) -> dict[int, Decimal]:
-    """Credit receipts onto invoices in date order.
-
-    A receipt linked to one invoice credits its full amount there, even when
-    that is only a part payment or an overpayment. A receipt linked to several
-    invoices fills each outstanding balance in list order until the cash is used.
-    """
+    """Credit receipts onto invoices in date order."""
     credits = {invoice_id: Decimal("0.00") for invoice_id in invoice_amounts}
     for raw_amount, raw_ids in payments:
-        linked: list[int] = []
-        for invoice_id in raw_ids:
-            if invoice_id in invoice_amounts and invoice_id not in linked:
-                linked.append(invoice_id)
-        if not linked:
-            continue
-        cash = _money(raw_amount)
-        if cash <= 0:
-            continue
-        if len(linked) == 1:
-            invoice_id = linked[0]
-            credits[invoice_id] = _money(credits[invoice_id] + cash)
-            continue
-        for invoice_id in linked:
-            if cash <= 0:
-                break
-            outstanding = _money(invoice_amounts[invoice_id] - credits[invoice_id])
-            if outstanding <= 0:
-                continue
-            take = outstanding if outstanding <= cash else cash
-            credits[invoice_id] = _money(credits[invoice_id] + take)
-            cash = _money(cash - take)
+        _credit_receipt(invoice_amounts, credits, raw_amount, raw_ids)
     return credits
+
+
+def receipt_slices_for_invoice(
+    invoice_amounts: dict[int, Decimal],
+    payments: list[tuple],
+    invoice_id: int,
+) -> list[tuple]:
+    """Each receipt's slice on one invoice, in payment order.
+
+    ``payments`` items are ``(label, amount, invoice_ids)``. The label is
+    usually the receipt date and is returned unchanged with the slice.
+    """
+    if invoice_id not in invoice_amounts:
+        return []
+    credits = {row_id: Decimal("0.00") for row_id in invoice_amounts}
+    lines: list[tuple] = []
+    for label, raw_amount, raw_ids in payments:
+        for linked_id, take in _credit_receipt(invoice_amounts, credits, raw_amount, raw_ids):
+            if linked_id == invoice_id and take > 0:
+                lines.append((label, take))
+    return lines
 
 
 def invoice_is_settled(due: Decimal, paid: Decimal) -> bool:
@@ -545,6 +674,8 @@ def invoice_is_settled(due: Decimal, paid: Decimal) -> bool:
 
 def invoice_credit_map(db: Session, profile_id: int, *, refresh: bool = False) -> dict[int, Decimal]:
     key = ("invoice_credits", profile_id)
+    if refresh:
+        db.info.pop(("invoice_receipts", profile_id), None)
     if not refresh and key in db.info:
         return db.info[key]
     invoices = (
@@ -578,9 +709,66 @@ def invoice_credit_map(db: Session, profile_id: int, *, refresh: bool = False) -
     return credits
 
 
+def invoice_receipt_map(
+    db: Session, profile_id: int
+) -> dict[int, list[tuple[date | None, Decimal]]]:
+    """Each invoice's allocated slices, oldest first. Cached for this request."""
+    key = ("invoice_receipts", profile_id)
+    cached = db.info.get(key)
+    if cached is not None:
+        return cached
+    invoices = (
+        db.query(PracticeDocument)
+        .filter(
+            PracticeDocument.user_profile_id == profile_id,
+            PracticeDocument.kind == DocumentKind.INVOICE.value,
+        )
+        .all()
+    )
+    amounts = {
+        inv.id: _money(inv.amount)
+        for inv in invoices
+        if inv.status != DocumentStatus.VOID.value and inv.id is not None
+    }
+    lines: dict[int, list[tuple[date | None, Decimal]]] = {invoice_id: [] for invoice_id in amounts}
+    if not amounts:
+        db.info[key] = lines
+        return lines
+    payments = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.user_profile_id == profile_id,
+            PracticeEntry.entry_type == EntryType.PAYMENT.value,
+        )
+        .order_by(PracticeEntry.occurred_on.asc(), PracticeEntry.id.asc())
+        .all()
+    )
+    credits = {invoice_id: Decimal("0.00") for invoice_id in amounts}
+    for pay in payments:
+        when = pay.occurred_on
+        if when is None and pay.created_at is not None:
+            when = pay.created_at.date()
+        for linked_id, take in _credit_receipt(
+            amounts, credits, _money(pay.amount or 0), payment_invoice_ids(pay)
+        ):
+            if take > 0 and linked_id in lines:
+                lines[linked_id].append((when, take))
+    db.info[key] = lines
+    return lines
+
+
+def invoice_receipt_lines(db: Session, row: PracticeDocument) -> list[tuple[date | None, Decimal]]:
+    """Allocated receipts on this invoice, oldest first. Each amount is this invoice's slice."""
+    if row.kind != DocumentKind.INVOICE.value or row.status == DocumentStatus.VOID.value or not row.id:
+        return []
+    return list(invoice_receipt_map(db, row.user_profile_id).get(row.id, []))
+
+
 def _paid_and_balance(db: Session, row: PracticeDocument) -> tuple[Decimal, Decimal]:
     due = _money(row.amount)
-    if row.kind != DocumentKind.INVOICE.value or row.status == DocumentStatus.VOID.value:
+    if row.status == DocumentStatus.VOID.value:
+        return Decimal("0.00"), Decimal("0.00")
+    if row.kind != DocumentKind.INVOICE.value:
         return Decimal("0.00"), due
     paid = _money(invoice_credit_map(db, row.user_profile_id).get(row.id, 0))
     # A Paid invoice with no linked receipt was closed on purpose. Keep it closed.
@@ -659,7 +847,7 @@ def record_invoice_payment(
     if invoice.kind != DocumentKind.INVOICE.value:
         raise HTTPException(400, "Only invoices can be marked paid")
     if invoice.status == DocumentStatus.VOID.value:
-        raise HTTPException(400, "A void invoice cannot be marked paid")
+        raise HTTPException(400, "A cancelled invoice cannot be marked paid")
     if amount is None or amount <= 0:
         raise HTTPException(400, "A received payment needs an amount")
     method_key = (method or "eft").strip().lower()
@@ -719,6 +907,50 @@ def list_documents(
     if kind in (None, DocumentKind.INVOICE.value):
         refresh_invoice_settlement(db, profile_id)
     return [_document_out(db, r) for r in rows]
+
+
+def document_summaries(db: Session, profile_id: int, kind: str | None) -> list[DocumentSummaryOut]:
+    """Current list rows only. Lines, issuer, and receipts stay on the open document."""
+    q = (
+        db.query(PracticeDocument)
+        .options(joinedload(PracticeDocument.party))
+        .filter(PracticeDocument.user_profile_id == profile_id)
+    )
+    if kind:
+        q = q.filter(PracticeDocument.kind == kind)
+    q = q.filter(PracticeDocument.is_archived.is_(False))
+    rows = q.order_by(PracticeDocument.issued_on.desc(), PracticeDocument.id.desc()).all()
+    if kind in (None, DocumentKind.INVOICE.value):
+        refresh_invoice_settlement(db, profile_id)
+    out: list[DocumentSummaryOut] = []
+    for row in rows:
+        paid, balance = _paid_and_balance(db, row)
+        out.append(
+            DocumentSummaryOut(
+                id=row.id,
+                kind=row.kind,
+                number=row.number,
+                title=row.title,
+                amount=_money(row.amount),
+                amount_paid=paid,
+                balance=balance,
+                status=row.status,
+                party_name=row.party.name if row.party else None,
+                issued_on=row.issued_on,
+                is_archived=row.is_archived,
+                updated_at=row.updated_at,
+            )
+        )
+    return out
+
+
+@router.get("/documents/summary", response_model=list[DocumentSummaryOut])
+def list_document_summaries(
+    kind: str | None = Query(default=None, pattern="^(quote|invoice|rfq)$"),
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    return document_summaries(db, profile_id, kind)
 
 
 @router.get("/documents/prepare", response_model=DocumentPrepareOut)
@@ -783,6 +1015,8 @@ def create_document(
     _require_document_feature(db, profile.id, body.kind)
     if body.status not in _DOC_STATUSES:
         raise HTTPException(400, "Invalid document status")
+    if body.status == DocumentStatus.VOID.value:
+        raise HTTPException(400, "Credit this invoice and give a reason")
     party = _assert_document_party(db, profile.id, body.kind, body.party_id)
     project = _project(db, profile.id, body.project_id)
     income_id = body.income_ledger_id
@@ -900,12 +1134,19 @@ def _document_pdf_bytes(db: Session, profile: UserProfile, row: PracticeDocument
     from app.modules.practice.document_pdf import generate_document_pdf
 
     logo, _src = resolve_logo_path(db, profile)
+    payments = None
+    balance_due = None
+    if row.kind == DocumentKind.INVOICE.value:
+        payments = invoice_receipt_lines(db, row)
+        _, balance_due = _paid_and_balance(db, row)
     return generate_document_pdf(
         row,
         currency=profile.currency or "ZAR",
         logo_path=str(logo) if logo else None,
         issuer=_issuer_card(db, profile).model_dump(),
         client=_bill_to_snapshot(row),
+        payments=payments,
+        balance_due=balance_due,
     )
 
 
@@ -1111,10 +1352,14 @@ def update_document(
     )
     if not row:
         raise HTTPException(404, "Document not found")
+    if row.status == DocumentStatus.VOID.value:
+        raise HTTPException(400, "This invoice is cancelled")
     _require_document_feature(db, profile_id, row.kind)
     data = body.model_dump(exclude_unset=True)
     if "status" in data and data["status"] is not None and data["status"] not in _DOC_STATUSES:
         raise HTTPException(400, "Invalid document status")
+    if data.get("status") == DocumentStatus.VOID.value:
+        raise HTTPException(400, "Credit this invoice and give a reason")
     if "party_id" in data:
         _assert_document_party(db, profile_id, row.kind, data["party_id"])
     if "project_id" in data:
@@ -1159,16 +1404,7 @@ def update_document(
             document_id=row.id,
             occurred_on=row.issued_on,
         )
-    elif row.issued_on:
-        db.query(PracticeEntry).filter(
-            PracticeEntry.document_id == row.id,
-            PracticeEntry.entry_type.in_(
-                [EntryType.QUOTE.value, EntryType.INVOICE.value, EntryType.RFQ.value]
-            ),
-        ).update(
-            {PracticeEntry.occurred_on: row.issued_on},
-            synchronize_session=False,
-        )
+    _sync_document_trail(db, profile_id, row)
     row.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(row)
@@ -1201,6 +1437,43 @@ def document_payment_received(
         method=body.method,
         note=body.note,
     )
+    db.commit()
+    db.refresh(row)
+    return _document_out(db, row)
+
+
+def credit_invoice(db: Session, profile_id: int, document_id: int, reason: str) -> PracticeDocument:
+    """Cancel an invoice. The row stays, with a reason, and drops out of totals."""
+    text = " ".join((reason or "").split())
+    if not text:
+        raise HTTPException(400, "Give a reason for this credit note")
+    if len(text) > 500:
+        raise HTTPException(400, "Keep the reason to 500 characters")
+    row = (
+        db.query(PracticeDocument)
+        .filter(PracticeDocument.id == document_id, PracticeDocument.user_profile_id == profile_id)
+        .first()
+    )
+    if not row or row.kind != DocumentKind.INVOICE.value:
+        raise HTTPException(404, "Invoice not found")
+    if row.status == DocumentStatus.VOID.value:
+        raise HTTPException(400, "This invoice is already cancelled")
+    row.status = DocumentStatus.VOID.value
+    row.credit_reason = text
+    row.updated_at = datetime.utcnow()
+    _sync_document_trail(db, profile_id, row)
+    return row
+
+
+@router.post("/documents/{document_id}/credit-note", response_model=DocumentOut)
+def credit_note_document(
+    document_id: int,
+    body: CreditNoteIn,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    require_feature(db, profile_id, "invoices")
+    row = credit_invoice(db, profile_id, document_id, body.reason)
     db.commit()
     db.refresh(row)
     return _document_out(db, row)
@@ -1517,6 +1790,79 @@ def create_expense(
     return _expense_out(db, row)
 
 
+def _split_share_title(description: str, share: str) -> str:
+    base = description.strip()
+    title = f"{base} · {share}"
+    return title[:240]
+
+
+@router.post("/expenses/split", response_model=list[ExpenseOut], status_code=201)
+def create_split_expense(
+    body: ExpenseSplitCreate,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Book one charge as one trail line with a company share and a staff refund share."""
+    require_feature(db, profile_id, "projects")
+    project = _project(db, profile_id, body.project_id)
+    if not project:
+        raise HTTPException(400, "Expense must sit on a project file")
+    company_amount = _money(body.company_amount)
+    staff_amount = _money(body.staff_amount)
+    if company_amount <= 0 or staff_amount <= 0:
+        raise HTTPException(400, "Company and staff shares must each be greater than zero")
+    _ledger(db, profile_id, body.company_ledger_id, expect_type="expense")
+    _ledger(db, profile_id, body.staff_ledger_id, expect_type="expense")
+    staff_id = assert_refund_staff(db, profile_id, body.staff_id)
+    supplier = _assert_supplier(db, profile_id, body.supplier_id)
+    vendor = (supplier.name if supplier else None) or _clean_vendor(body.vendor_name)
+    when = body.incurred_on or date.today()
+    description = body.description.strip()
+    shares = (
+        (_split_share_title(description, "Company"), company_amount, body.company_ledger_id, False, None),
+        (_split_share_title(description, "Staff"), staff_amount, body.staff_ledger_id, True, staff_id),
+    )
+    created: list[PracticeExpense] = []
+    for title, amount, ledger_id, is_refund, owed_to in shares:
+        row = PracticeExpense(
+            user_profile_id=profile_id,
+            project_id=project.id,
+            ledger_id=ledger_id,
+            supplier_id=supplier.id if supplier else None,
+            description=title,
+            vendor_name=vendor,
+            amount=amount,
+            quantity=Decimal("1.00"),
+            unit_amount=amount,
+            incurred_on=when,
+            notes=None,
+            is_refund=is_refund,
+            staff_id=owed_to,
+            refund_paid=False,
+            refund_paid_on=None,
+        )
+        db.add(row)
+        db.flush()
+        created.append(row)
+    company_row, staff_row = created
+    _trail(
+        db,
+        profile_id,
+        project.id,
+        EntryType.EXPENSE.value,
+        description,
+        _expense_trail_body(vendor, None, None, None),
+        company_amount + staff_amount,
+        expense_id=company_row.id,
+        paired_expense_id=staff_row.id,
+        occurred_on=when,
+    )
+    db.commit()
+    for row in created:
+        db.refresh(row)
+    return [_expense_out(db, row) for row in created]
+
+
 @router.patch("/expenses/{expense_id}", response_model=ExpenseOut)
 def update_expense(
     expense_id: int,
@@ -1784,6 +2130,179 @@ def _supplier_spend(db: Session, profile_id: int, party_id: int):
     return party, expenses, _money(spent)
 
 
+@router.get("/parties/{party_id}/account-statement", response_model=ClientStatementOut)
+def client_account_statement(
+    party_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Invoices on this client, oldest first, and the receipts allocated to them.
+
+    A receipt linked to several invoices uses the same split as the invoice
+    itself, so each coloured line is that invoice's slice only. Supplier
+    spend stays on the supplier statement.
+    """
+    require_feature(db, profile_id, "invoices")
+    party = _party(db, profile_id, party_id)
+    if party is None:
+        raise HTTPException(404, "Client not found")
+    if party.kind != PartyKind.CLIENT.value:
+        raise HTTPException(400, "Account statements are for clients")
+
+    documents = (
+        db.query(PracticeDocument)
+        .filter(
+            PracticeDocument.user_profile_id == profile_id,
+            PracticeDocument.kind == DocumentKind.INVOICE.value,
+        )
+        .all()
+    )
+    amounts = {
+        row.id: _money(row.amount)
+        for row in documents
+        if row.status != DocumentStatus.VOID.value and row.id is not None
+    }
+    payments = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.user_profile_id == profile_id,
+            PracticeEntry.entry_type == EntryType.PAYMENT.value,
+        )
+        .order_by(PracticeEntry.occurred_on.asc(), PracticeEntry.id.asc())
+        .all()
+    )
+    credits = {invoice_id: Decimal("0.00") for invoice_id in amounts}
+    applied_by_payment: dict[int, list[tuple[int, Decimal]]] = {}
+    for pay in payments:
+        applied_by_payment[pay.id] = _credit_receipt(
+            amounts, credits, _money(pay.amount or 0), payment_invoice_ids(pay)
+        )
+
+    client_rows = [
+        row
+        for row in documents
+        if row.party_id == party.id and not row.is_archived and row.id is not None
+    ]
+    client_rows.sort(key=lambda row: (row.issued_on is None, row.issued_on or date.min, row.id))
+    client_ids = {row.id for row in client_rows}
+    shown_payments = [
+        pay for pay in payments if client_ids.intersection(payment_invoice_ids(pay))
+    ]
+
+    project_ids = {row.project_id for row in client_rows if row.project_id}
+    project_ids.update(pay.project_id for pay in shown_payments if pay.project_id)
+    project_names: dict[int, str] = {}
+    if project_ids:
+        for project in (
+            db.query(PracticeProject)
+            .filter(
+                PracticeProject.user_profile_id == profile_id,
+                PracticeProject.id.in_(project_ids),
+            )
+            .all()
+        ):
+            project_names[project.id] = project.name
+    number_of = {row.id: row.number for row in documents if row.id is not None}
+
+    invoice_outs: list[ClientStatementInvoice] = []
+    invoiced = Decimal("0.00")
+    paid_total = Decimal("0.00")
+    outstanding = Decimal("0.00")
+    for row in client_rows:
+        due = _money(row.amount)
+        cancelled = row.status == DocumentStatus.VOID.value
+        if cancelled:
+            paid = Decimal("0.00")
+            balance = Decimal("0.00")
+            marked = False
+        else:
+            paid = _money(credits.get(row.id, 0))
+            if row.status == DocumentStatus.PAID.value and paid <= 0:
+                marked = True
+                paid = due
+                balance = Decimal("0.00")
+            else:
+                marked = False
+                balance = due - paid
+                if balance < 0:
+                    balance = Decimal("0.00")
+                balance = _money(balance)
+            invoiced = _money(invoiced + due)
+            paid_total = _money(paid_total + paid)
+            outstanding = _money(outstanding + balance)
+        invoice_outs.append(
+            ClientStatementInvoice(
+                id=row.id,
+                number=row.number,
+                title=row.title or "",
+                issued_on=row.issued_on,
+                project_id=row.project_id,
+                project_name=project_names.get(row.project_id) if row.project_id else None,
+                status=row.status,
+                cancelled=cancelled,
+                marked_paid=marked,
+                amount=due,
+                amount_paid=paid,
+                balance=balance,
+            )
+        )
+
+    payment_outs: list[ClientStatementPayment] = []
+    for pay in shown_payments:
+        slices: list[ClientStatementAllocation] = []
+        placed_here = Decimal("0.00")
+        for linked_id, take in applied_by_payment.get(pay.id, []):
+            if take <= 0 or linked_id not in client_ids:
+                continue
+            slices.append(
+                ClientStatementAllocation(
+                    invoice_id=linked_id,
+                    invoice_number=number_of.get(linked_id) or "",
+                    amount=_money(take),
+                )
+            )
+            placed_here = _money(placed_here + take)
+        gross = _money(pay.amount or 0)
+        elsewhere = gross - placed_here
+        if elsewhere < 0:
+            elsewhere = Decimal("0.00")
+        when = pay.occurred_on
+        if when is None and pay.created_at is not None:
+            when = pay.created_at.date()
+        payment_outs.append(
+            ClientStatementPayment(
+                id=pay.id,
+                occurred_on=when,
+                title=pay.title or "Payment",
+                note=(pay.body or "").strip() or None,
+                project_id=pay.project_id,
+                project_name=project_names.get(pay.project_id) if pay.project_id else None,
+                amount=gross,
+                allocations=slices,
+                elsewhere=_money(elsewhere),
+            )
+        )
+
+    invoice_days = [row.issued_on for row in client_rows if row.issued_on]
+    activity = list(invoice_days)
+    activity.extend(pay.occurred_on for pay in payment_outs if pay.occurred_on)
+    return ClientStatementOut(
+        client_id=party.id,
+        client_name=party.name,
+        opened_on=min(invoice_days) if invoice_days else None,
+        closed_on=max(activity) if activity else None,
+        invoices=invoice_outs,
+        payments=payment_outs,
+        totals=ClientStatementTotals(
+            invoiced=invoiced,
+            paid=paid_total,
+            balance=outstanding,
+            invoice_count=len(invoice_outs),
+            payment_count=len(payment_outs),
+        ),
+    )
+
+
 @router.get("/parties/{party_id}/statement", response_model=SupplierStatementOut)
 def supplier_statement(
     party_id: int,
@@ -1863,6 +2382,7 @@ def project_statement(
             PracticeDocument.project_id == project_id,
             PracticeDocument.kind == DocumentKind.INVOICE.value,
             PracticeDocument.is_archived.is_(False),
+            PracticeDocument.status != DocumentStatus.VOID.value,
         )
         .order_by(PracticeDocument.issued_on.asc(), PracticeDocument.id.asc())
         .all()

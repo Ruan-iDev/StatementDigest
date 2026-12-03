@@ -35,7 +35,8 @@ export function Modal({
   React.useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && onClose && !hideClose && allowEscape) onClose();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (onClose && !hideClose && allowEscape) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

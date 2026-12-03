@@ -7,13 +7,13 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.config import DATA_DIR, ensure_data_dirs
 from app.database import get_db
-from app.deps import get_active_profile_id
+from app.deps import get_active_profile, get_active_profile_id
 from app.modules.practice.flags import require_feature
 from app.modules.practice.ledgers import get_practice_ledger
 from app.modules.practice.models import (
@@ -23,6 +23,7 @@ from app.modules.practice.models import (
     PracticeLedger,
     PracticeProject,
     PracticeStaff,
+    PracticeStaffHrNote,
     PracticeStaffLoan,
     PracticeStaffWageHistory,
     PracticeTravel,
@@ -31,8 +32,12 @@ from app.modules.practice.models import (
 from app.modules.practice.refunds import assert_refund_staff, merge_refund, wage_refund_staff_id
 from app.modules.practice.schemas import (
     StaffCreate,
+    StaffHrNoteCreate,
+    StaffHrNoteOut,
+    StaffHrNoteUpdate,
     StaffLoanCreate,
     StaffLoanOut,
+    StaffLoanUpdate,
     StaffOut,
     StaffRefundOut,
     StaffStatementOut,
@@ -51,6 +56,14 @@ router = APIRouter()
 _ALLOWED_PHOTO = {".png", ".jpg", ".jpeg", ".webp"}
 _MAX_PHOTO = 3 * 1024 * 1024
 _WAGE_PERIODS = {"day", "week", "biweekly", "monthly"}
+_LOAN_DIRECTIONS = {"in", "out"}
+_HR_NOTE_CATEGORIES = {
+    "warning": "Warnings",
+    "performance": "Performance Note",
+    "general": "General Notes",
+    "positive": "Positive Review",
+    "negative": "Negative reviews",
+}
 
 
 def _money(value) -> Decimal:
@@ -560,6 +573,20 @@ def list_staff_refunds(
     return _staff_refunds(db, profile_id, None)
 
 
+@router.get("/staff/hr-notes", response_model=list[StaffHrNoteOut])
+def list_staff_hr_notes(
+    category: str | None = Query(default=None),
+    staff_id: int | None = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=500),
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """HR notes across staff, filtered by category for a later HR report."""
+    if staff_id is not None:
+        _get_staff(db, profile_id, staff_id)
+    return _list_hr_notes(db, profile_id, staff_id=staff_id, category=category, limit=limit)
+
+
 @router.post("/staff", response_model=StaffOut, status_code=201)
 def create_staff(
     body: StaffCreate,
@@ -750,11 +777,19 @@ def staff_statement(
     )
 
 
+def _loan_direction(value: str | None, default: str = "out") -> str:
+    raw = (value or default).strip().lower()
+    if raw not in _LOAN_DIRECTIONS:
+        raise HTTPException(400, "Staff loan line must be in or out")
+    return raw
+
+
 def _loan_out(row: PracticeStaffLoan) -> StaffLoanOut:
     return StaffLoanOut(
         id=row.id,
         staff_id=row.staff_id,
         amount=_money(row.amount),
+        direction=_loan_direction(getattr(row, "direction", None)),
         occurred_on=row.occurred_on,
         notes=row.notes,
         created_at=row.created_at,
@@ -805,6 +840,7 @@ def create_staff_loan(
         user_profile_id=profile_id,
         staff_id=staff.id,
         amount=amount,
+        direction=_loan_direction(body.direction),
         occurred_on=body.occurred_on or date.today(),
         notes=_blank(body.notes),
         created_at=datetime.utcnow(),
@@ -813,6 +849,166 @@ def create_staff_loan(
     db.commit()
     db.refresh(row)
     return _loan_out(row)
+
+
+@router.patch("/staff/{staff_id}/loans/{loan_id}", response_model=StaffLoanOut)
+def update_staff_loan(
+    staff_id: int,
+    loan_id: int,
+    body: StaffLoanUpdate,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Correct a loan line. Out is money lent. In is money paid back."""
+    _get_staff(db, profile_id, staff_id)
+    row = _get_staff_loan(db, profile_id, staff_id, loan_id)
+    amount = _money(body.amount)
+    if amount <= 0:
+        raise HTTPException(400, "Staff loan amount must be greater than zero")
+    row.amount = amount
+    row.direction = _loan_direction(body.direction)
+    row.occurred_on = body.occurred_on or date.today()
+    row.notes = _blank(body.notes)
+    db.commit()
+    db.refresh(row)
+    return _loan_out(row)
+
+
+_EXPORT_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _export_person(staff_name: str) -> str:
+    person = " ".join((staff_name or "").split())
+    return "".join(ch for ch in person if ch not in '\\/:*?"<>|').strip() or "Staff"
+
+
+def _export_stamp(exported_on: date | None = None) -> str:
+    day = exported_on or date.today()
+    return f"{day.day} {_EXPORT_MONTHS[day.month - 1]} {day.year}"
+
+
+def _loan_export_filename(staff_name: str, exported_on: date | None = None) -> str:
+    """Staff Loan Recon: Name Surname - export date.pdf"""
+    return f"Staff Loan Recon: {_export_person(staff_name)} - {_export_stamp(exported_on)}.pdf"
+
+
+def _statement_export_filename(staff_name: str, exported_on: date | None = None) -> str:
+    """Staff statement: Name Surname - export date.pdf"""
+    return f"Staff statement: {_export_person(staff_name)} - {_export_stamp(exported_on)}.pdf"
+
+
+def _list_export_filename(prefix: str, staff_name: str, exported_on: date | None = None) -> str:
+    """Staff refunds / Staff wages: Name Surname - export date.pdf"""
+    return f"{prefix}: {_export_person(staff_name)} - {_export_stamp(exported_on)}.pdf"
+
+
+@router.get("/staff/{staff_id}/loans/pdf")
+def staff_loan_pdf(
+    staff_id: int,
+    db: Session = Depends(get_db),
+    profile=Depends(get_active_profile),
+):
+    """White loan record: every amount lent and paid back, with a running balance."""
+    staff = _get_staff(db, profile.id, staff_id)
+    loans = _list_staff_loans(db, profile.id, staff.id)
+    from app.modules.practice.staff_loan_pdf import staff_loan_pdf_bytes
+    from app.services.letterhead import letterhead_from_profile
+
+    company = (profile.business_name or profile.full_name or profile.name or "").strip() or None
+    pdf_bytes = staff_loan_pdf_bytes(
+        staff_name=staff.name,
+        company=company,
+        lines=loans,
+        letterhead=letterhead_from_profile(profile),
+    )
+    filename = _loan_export_filename(staff.name)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+@router.get("/staff/{staff_id}/statement/pdf")
+def staff_statement_pdf(
+    staff_id: int,
+    db: Session = Depends(get_db),
+    profile=Depends(get_active_profile),
+):
+    """Staff statement print: refund lines carry RF, project, and Paid or Unpaid labels."""
+    statement = staff_statement(staff_id, db, profile.id)
+    from app.modules.practice.staff_statement_pdf import staff_statement_pdf_bytes
+    from app.services.letterhead import letterhead_from_profile
+
+    company = (profile.business_name or profile.full_name or profile.name or "").strip() or None
+    pdf_bytes = staff_statement_pdf_bytes(
+        statement=statement,
+        company=company,
+        letterhead=letterhead_from_profile(profile),
+    )
+    filename = _statement_export_filename(statement.staff.name)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+def _profile_company(profile) -> str | None:
+    return (profile.business_name or profile.full_name or profile.name or "").strip() or None
+
+
+@router.get("/staff/{staff_id}/refunds/pdf")
+def staff_refunds_pdf(
+    staff_id: int,
+    db: Session = Depends(get_db),
+    profile=Depends(get_active_profile),
+):
+    """Every refund owed to this person, from the first line through today."""
+    staff = _get_staff(db, profile.id, staff_id)
+    lines = _staff_refunds(db, profile.id, staff.id)
+    from app.modules.practice.staff_list_pdf import staff_refunds_pdf_bytes
+    from app.services.letterhead import letterhead_from_profile
+
+    pdf_bytes = staff_refunds_pdf_bytes(
+        staff_name=staff.name,
+        company=_profile_company(profile),
+        lines=lines,
+        today=date.today(),
+        letterhead=letterhead_from_profile(profile),
+    )
+    filename = _list_export_filename("Staff refunds", staff.name)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
+
+
+@router.get("/staff/{staff_id}/wages/pdf")
+def staff_wages_pdf(
+    staff_id: int,
+    db: Session = Depends(get_db),
+    profile=Depends(get_active_profile),
+):
+    """Every wage paid to this person, from the first wage through today. Loans stay off this list."""
+    statement = staff_statement(staff_id, db, profile.id)
+    from app.modules.practice.staff_list_pdf import staff_wages_pdf_bytes
+    from app.services.letterhead import letterhead_from_profile
+
+    pdf_bytes = staff_wages_pdf_bytes(
+        staff_name=statement.staff.name,
+        company=_profile_company(profile),
+        lines=statement.wages,
+        today=date.today(),
+        letterhead=letterhead_from_profile(profile),
+    )
+    filename = _list_export_filename("Staff wages", statement.staff.name)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
 
 
 @router.delete("/staff/{staff_id}/loans/{loan_id}", status_code=204)
@@ -824,6 +1020,146 @@ def delete_staff_loan(
 ):
     _get_staff(db, profile_id, staff_id)
     row = _get_staff_loan(db, profile_id, staff_id, loan_id)
+    db.delete(row)
+    db.commit()
+
+
+def _hr_category(value: str | None) -> str:
+    raw = (value or "").strip().lower()
+    if raw not in _HR_NOTE_CATEGORIES:
+        labels = ", ".join(_HR_NOTE_CATEGORIES.values())
+        raise HTTPException(400, f"Choose a category: {labels}")
+    return raw
+
+
+def _hr_body(value: str | None) -> str:
+    text = (value or "").strip()
+    if not text:
+        raise HTTPException(400, "Write the note before saving")
+    if len(text) > 8000:
+        raise HTTPException(400, "HR note is too long")
+    return text
+
+
+def _hr_note_out(row: PracticeStaffHrNote, staff_name: str | None) -> StaffHrNoteOut:
+    return StaffHrNoteOut(
+        id=row.id,
+        staff_id=row.staff_id,
+        staff_name=staff_name,
+        category=row.category,
+        body=row.body,
+        occurred_on=row.occurred_on,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _list_hr_notes(
+    db: Session,
+    profile_id: int,
+    staff_id: int | None = None,
+    category: str | None = None,
+    limit: int = 500,
+) -> list[StaffHrNoteOut]:
+    query = (
+        db.query(PracticeStaffHrNote, PracticeStaff.name)
+        .join(PracticeStaff, PracticeStaff.id == PracticeStaffHrNote.staff_id)
+        .filter(PracticeStaffHrNote.user_profile_id == profile_id)
+    )
+    if staff_id is not None:
+        query = query.filter(PracticeStaffHrNote.staff_id == staff_id)
+    chosen = (category or "").strip()
+    if chosen:
+        query = query.filter(PracticeStaffHrNote.category == _hr_category(chosen))
+    rows = (
+        query.order_by(PracticeStaffHrNote.occurred_on.desc(), PracticeStaffHrNote.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return [_hr_note_out(note, name) for note, name in rows]
+
+
+def _get_hr_note(db: Session, profile_id: int, staff_id: int, note_id: int) -> PracticeStaffHrNote:
+    row = (
+        db.query(PracticeStaffHrNote)
+        .filter(
+            PracticeStaffHrNote.id == note_id,
+            PracticeStaffHrNote.staff_id == staff_id,
+            PracticeStaffHrNote.user_profile_id == profile_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(404, "HR note not found")
+    return row
+
+
+@router.get("/staff/{staff_id}/hr-notes", response_model=list[StaffHrNoteOut])
+def staff_hr_notes(
+    staff_id: int,
+    category: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """The HR folder on one staff member. Optional category narrows the list."""
+    staff = _get_staff(db, profile_id, staff_id)
+    return _list_hr_notes(db, profile_id, staff_id=staff.id, category=category)
+
+
+@router.post("/staff/{staff_id}/hr-notes", response_model=StaffHrNoteOut, status_code=201)
+def create_staff_hr_note(
+    staff_id: int,
+    body: StaffHrNoteCreate,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """File a categorized HR note. It does not change wages, loans, or project totals."""
+    staff = _get_staff(db, profile_id, staff_id)
+    now = datetime.utcnow()
+    row = PracticeStaffHrNote(
+        user_profile_id=profile_id,
+        staff_id=staff.id,
+        category=_hr_category(body.category),
+        body=_hr_body(body.body),
+        occurred_on=body.occurred_on or date.today(),
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _hr_note_out(row, staff.name)
+
+
+@router.patch("/staff/{staff_id}/hr-notes/{note_id}", response_model=StaffHrNoteOut)
+def update_staff_hr_note(
+    staff_id: int,
+    note_id: int,
+    body: StaffHrNoteUpdate,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    """Correct a filed HR note. The category stays filterable."""
+    staff = _get_staff(db, profile_id, staff_id)
+    row = _get_hr_note(db, profile_id, staff.id, note_id)
+    row.category = _hr_category(body.category)
+    row.body = _hr_body(body.body)
+    row.occurred_on = body.occurred_on or date.today()
+    row.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(row)
+    return _hr_note_out(row, staff.name)
+
+
+@router.delete("/staff/{staff_id}/hr-notes/{note_id}", status_code=204)
+def delete_staff_hr_note(
+    staff_id: int,
+    note_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    _get_staff(db, profile_id, staff_id)
+    row = _get_hr_note(db, profile_id, staff_id, note_id)
     db.delete(row)
     db.commit()
 

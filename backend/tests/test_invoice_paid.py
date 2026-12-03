@@ -71,6 +71,56 @@ def test_paid_invoice_pdf_has_stamp():
     assert "INV-001" in text
 
 
+def test_part_paid_invoice_lists_the_receipt_and_the_due_amount():
+    pdf_bytes = generate_document_pdf(
+        _invoice("draft"),
+        currency="ZAR",
+        payments=[(date(2026, 3, 12), Decimal("500.00"))],
+        balance_due=Decimal("1000.00"),
+    )
+    text = _pdf_text(pdf_bytes)
+    assert "Payment 1" in text
+    assert "12 Mar 2026" in text
+    assert "Thank you" in text
+    assert "R 500.00" in text
+    assert "Balance due" in text
+    assert "R 1,000.00" in text
+    assert "PAID" not in text
+
+
+def test_settled_invoice_lists_each_receipt_and_hides_the_due_amount():
+    pdf_bytes = generate_document_pdf(
+        _invoice("paid"),
+        currency="ZAR",
+        payments=[
+            (date(2026, 3, 2), Decimal("400.00")),
+            (date(2026, 3, 20), Decimal("1100.00")),
+        ],
+        balance_due=Decimal("0.00"),
+    )
+    text = _pdf_text(pdf_bytes)
+    assert "Payment 1" in text
+    assert "Payment 2" in text
+    assert "2 Mar 2026" in text
+    assert "20 Mar 2026" in text
+    assert text.count("Thank you") >= 2
+    assert "R 400.00" in text
+    assert "R 1,100.00" in text
+    assert "Balance due" not in text
+
+
+def test_invoice_with_no_receipt_does_not_invent_a_payment_line():
+    pdf_bytes = generate_document_pdf(
+        _invoice("draft"),
+        currency="ZAR",
+        payments=[],
+        balance_due=Decimal("1500.00"),
+    )
+    text = _pdf_text(pdf_bytes)
+    assert "Payment 1" not in text
+    assert "Balance due" not in text
+
+
 def test_unpaid_invoice_pdf_has_no_stamp():
     pdf_bytes = generate_document_pdf(_invoice("draft"), currency="ZAR")
     assert pdf_bytes.startswith(b"%PDF")

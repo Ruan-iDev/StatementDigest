@@ -1,7 +1,8 @@
-import { apiRequest, getAuthToken, getStoredProfileId } from "@/lib/api";
+import { apiRequest, fetchAuthenticatedBlob, getAuthToken, getStoredProfileId, mobileDeviceHeader } from "@/lib/api";
 import type {
   DocumentKind,
   DocumentPrepare,
+  DocumentSummary,
   DocumentPreview,
   DocumentWrite,
   PartyKind,
@@ -17,14 +18,24 @@ import type {
   PracticeParty,
   PracticeProject,
   PracticeProjectDetail,
+  PracticeProjectGroup,
   PracticeStaff,
   PracticeStatus,
+  AdminCabinet,
+  AdminDocument,
+  AdminFolder,
+  AdminSearch,
   PracticeProduct,
   PracticeTemplate,
   PracticeTravel,
   PracticeWage,
+  ProjectBudget,
+  ProjectSummary,
+  ProjectRawCost,
   ProjectStatement,
   ProjectWrite,
+  StaffHrNote,
+  StaffHrNoteWrite,
   StaffLoan,
   StaffLoanWrite,
   StaffRefund,
@@ -32,13 +43,38 @@ import type {
   StaffWrite,
   ProductFamily,
   ProductWrite,
+  ClientStatement,
   SupplierStatement,
   WorkflowOverview,
+  WorkflowPlDetail,
   WorkflowReport,
 } from "./types";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8470/api";
+
+async function practicePdf(path: string, fallback: string): Promise<Blob> {
+  const token = getAuthToken();
+  const profileId = getStoredProfileId();
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = await res.json();
+      detail = body.detail || detail;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(typeof detail === "string" ? detail : fallback);
+  }
+  return res.blob();
+}
 
 export const practiceApi = {
   status: () => apiRequest<PracticeStatus>("/practice/status"),
@@ -55,6 +91,53 @@ export const practiceApi = {
     const suffix = q.toString() ? `?${q}` : "";
     return apiRequest<WorkflowReport>(`/practice/reports${suffix}`);
   },
+  reportsPlDetail: (opts: {
+    fyStartYear?: number;
+    ledgerId?: number | null;
+    unassigned?: boolean;
+    ledgerType: "income" | "expense";
+    month: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts.fyStartYear != null) q.set("fy_start_year", String(opts.fyStartYear));
+    if (opts.unassigned) q.set("unassigned", "true");
+    else if (opts.ledgerId != null) q.set("ledger_id", String(opts.ledgerId));
+    q.set("ledger_type", opts.ledgerType);
+    q.set("month", opts.month);
+    return apiRequest<WorkflowPlDetail>(`/practice/reports/pl-detail?${q}`);
+  },
+  reportsSupplierDetail: (opts: {
+    fyStartYear?: number;
+    vendor?: string;
+    blank?: boolean;
+    allVendors?: boolean;
+    month: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts.fyStartYear != null) q.set("fy_start_year", String(opts.fyStartYear));
+    if (opts.allVendors) q.set("all_vendors", "true");
+    else if (opts.blank) q.set("blank", "true");
+    else if (opts.vendor) q.set("vendor", opts.vendor);
+    q.set("month", opts.month);
+    return apiRequest<WorkflowPlDetail>(`/practice/reports/supplier-detail?${q}`);
+  },
+  reportsProjectDetail: (opts: {
+    calendarYear?: number;
+    ledgerId?: number | null;
+    unassigned?: boolean;
+    allLedgers?: boolean;
+    ledgerType: "income" | "expense";
+    project: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (opts.calendarYear != null) q.set("calendar_year", String(opts.calendarYear));
+    if (opts.allLedgers) q.set("all_ledgers", "true");
+    else if (opts.unassigned) q.set("unassigned", "true");
+    else if (opts.ledgerId != null) q.set("ledger_id", String(opts.ledgerId));
+    q.set("ledger_type", opts.ledgerType);
+    q.set("project", opts.project);
+    return apiRequest<WorkflowPlDetail>(`/practice/reports/project-detail?${q}`);
+  },
   reportsPdf: async (view: string, fyStartYear?: number, calendarYear?: number): Promise<Blob> => {
     const token = getAuthToken();
     const profileId = getStoredProfileId();
@@ -66,6 +149,7 @@ export const practiceApi = {
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+        ...mobileDeviceHeader(),
       },
       cache: "no-store",
     });
@@ -151,6 +235,8 @@ export const practiceApi = {
     },
     statement: (id: number) =>
       apiRequest<SupplierStatement>(`/practice/parties/${id}/statement`),
+    accountStatement: (id: number) =>
+      apiRequest<ClientStatement>(`/practice/parties/${id}/account-statement`),
     statementPdf: async (id: number): Promise<Blob> => {
       const token = getAuthToken();
       const profileId = getStoredProfileId();
@@ -191,14 +277,85 @@ export const practiceApi = {
         body: JSON.stringify(body),
       }),
     statement: (id: number) => apiRequest<StaffStatement>(`/practice/staff/${id}/statement`),
+    statementPdf: async (id: number): Promise<Blob> => {
+      const token = getAuthToken();
+      const profileId = getStoredProfileId();
+      const res = await fetch(`${API_BASE}/practice/staff/${id}/statement/pdf`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        let detail = res.statusText;
+        try {
+          const body = await res.json();
+          detail = body.detail || detail;
+        } catch {
+          /* ignore */
+        }
+        throw new Error(typeof detail === "string" ? detail : "Could not build the staff statement PDF");
+      }
+      return res.blob();
+    },
     createLoan: (id: number, body: StaffLoanWrite) =>
       apiRequest<StaffLoan>(`/practice/staff/${id}/loans`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
+    updateLoan: (id: number, loanId: number, body: StaffLoanWrite) =>
+      apiRequest<StaffLoan>(`/practice/staff/${id}/loans/${loanId}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
     deleteLoan: (id: number, loanId: number) =>
       apiRequest<void>(`/practice/staff/${id}/loans/${loanId}`, { method: "DELETE" }),
+    refundsPdf: (id: number) =>
+      practicePdf(`/practice/staff/${id}/refunds/pdf`, "Could not build the staff refunds PDF"),
+    wagesPdf: (id: number) =>
+      practicePdf(`/practice/staff/${id}/wages/pdf`, "Could not build the staff wages PDF"),
+    loansPdf: async (id: number): Promise<Blob> => {
+      const token = getAuthToken();
+      const profileId = getStoredProfileId();
+      const res = await fetch(`${API_BASE}/practice/staff/${id}/loans/pdf`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        let detail = res.statusText;
+        try {
+          const body = await res.json();
+          detail = body.detail || detail;
+        } catch {
+          /* ignore */
+        }
+        throw new Error(typeof detail === "string" ? detail : "Could not build the staff loan PDF");
+      }
+      return res.blob();
+    },
     refunds: () => apiRequest<StaffRefund[]>("/practice/staff/refunds"),
+    hrNotes: (id: number, category?: string) => {
+      const q = new URLSearchParams();
+      if (category) q.set("category", category);
+      const suffix = q.toString() ? `?${q}` : "";
+      return apiRequest<StaffHrNote[]>(`/practice/staff/${id}/hr-notes${suffix}`);
+    },
+    createHrNote: (id: number, body: StaffHrNoteWrite) =>
+      apiRequest<StaffHrNote>(`/practice/staff/${id}/hr-notes`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    updateHrNote: (id: number, noteId: number, body: StaffHrNoteWrite) =>
+      apiRequest<StaffHrNote>(`/practice/staff/${id}/hr-notes/${noteId}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    deleteHrNote: (id: number, noteId: number) =>
+      apiRequest<void>(`/practice/staff/${id}/hr-notes/${noteId}`, { method: "DELETE" }),
     uploadPhoto: (id: number, file: File) => {
       const fd = new FormData();
       fd.append("file", file);
@@ -251,6 +408,31 @@ export const practiceApi = {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
+    uploadImage: (id: number, file: Blob) => {
+      const fd = new FormData();
+      fd.append("file", file, "board.jpg");
+      return apiRequest<PracticeProduct>(`/practice/products/${id}/image`, { method: "POST", body: fd });
+    },
+    clearImage: (id: number) => apiRequest<PracticeProduct>(`/practice/products/${id}/image`, { method: "DELETE" }),
+    imageDataUrl: async (id: number): Promise<string | null> => {
+      const token = getAuthToken();
+      const profileId = getStoredProfileId();
+      const res = await fetch(`${API_BASE}/practice/products/${id}/image`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    },
   },
   wages: {
     list: (opts?: { projectId?: number; staffId?: number }) => {
@@ -307,16 +489,25 @@ export const practiceApi = {
       const suffix = q.toString() ? `?${q}` : "";
       return apiRequest<PracticeProject[]>(`/practice/projects${suffix}`);
     },
+    summary: () => apiRequest<ProjectSummary[]>("/practice/projects/summary"),
     get: (id: number) => apiRequest<PracticeProjectDetail>(`/practice/projects/${id}`),
     create: (body: ProjectWrite) =>
       apiRequest<PracticeProjectDetail>("/practice/projects", {
         method: "POST",
         body: JSON.stringify(body),
       }),
-    update: (id: number, body: Partial<ProjectWrite> & { is_archived?: boolean }) =>
+    update: (
+      id: number,
+      body: Partial<ProjectWrite> & { is_archived?: boolean; group_id?: number | null }
+    ) =>
       apiRequest<PracticeProjectDetail>(`/practice/projects/${id}`, {
         method: "PATCH",
         body: JSON.stringify(body),
+      }),
+    merge: (keepId: number, mergeIds: number[]) =>
+      apiRequest<PracticeProject>("/practice/projects/merge", {
+        method: "POST",
+        body: JSON.stringify({ keep_id: keepId, merge_ids: mergeIds }),
       }),
     addEntry: (
       id: number,
@@ -359,11 +550,64 @@ export const practiceApi = {
     delinkEntry: (id: number, entryId: number) =>
       apiRequest<void>(`/practice/projects/${id}/entries/${entryId}/delink`, { method: "POST" }),
     statement: (id: number) => apiRequest<ProjectStatement>(`/practice/projects/${id}/statement`),
+    budget: (id: number) => apiRequest<ProjectBudget>(`/practice/projects/${id}/budget`),
+    saveBudget: (
+      id: number,
+      body: {
+        lines: {
+          description: string;
+          quantity: number;
+          value: number;
+          group_label?: string | null;
+          is_heading?: boolean;
+          section?: "cost" | "income";
+        }[];
+        income_source: "quotes" | "manual" | "lines";
+        quoted_amount: number | null;
+      }
+    ) =>
+      apiRequest<ProjectBudget>(`/practice/projects/${id}/budget`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    rawCost: (id: number) => apiRequest<ProjectRawCost>(`/practice/projects/${id}/raw-cost`),
+    saveRawCost: (
+      id: number,
+      body: {
+        lines: {
+          description: string;
+          supplier_cost: number;
+          quantity: number;
+          markup_percent: number;
+          group_label?: string | null;
+          is_heading?: boolean;
+          section?: "materials" | "share";
+        }[];
+      }
+    ) =>
+      apiRequest<ProjectRawCost>(`/practice/projects/${id}/raw-cost`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
     createCosting: (id: number, body?: { title?: string; occurred_on?: string }) =>
       apiRequest<CostingSheet>(`/practice/projects/${id}/costing`, {
         method: "POST",
         body: JSON.stringify(body ?? {}),
       }),
+  },
+  projectGroups: {
+    list: () => apiRequest<PracticeProjectGroup[]>("/practice/project-groups"),
+    create: (name: string) =>
+      apiRequest<PracticeProjectGroup>("/practice/project-groups", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      }),
+    update: (id: number, name: string) =>
+      apiRequest<PracticeProjectGroup>(`/practice/project-groups/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name }),
+      }),
+    remove: (id: number) => apiRequest<void>(`/practice/project-groups/${id}`, { method: "DELETE" }),
   },
   costing: {
     get: (id: number) => apiRequest<CostingSheet>(`/practice/costing/${id}`),
@@ -404,6 +648,7 @@ export const practiceApi = {
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+          ...mobileDeviceHeader(),
         },
         cache: "no-store",
       });
@@ -429,6 +674,8 @@ export const practiceApi = {
       const suffix = q.toString() ? `?${q}` : "";
       return apiRequest<PracticeDocument[]>(`/practice/documents${suffix}`);
     },
+    summary: (kind: DocumentKind) =>
+      apiRequest<DocumentSummary[]>(`/practice/documents/summary?kind=${kind}`),
     prepare: (kind: DocumentKind, opts?: { partyId?: number; projectId?: number }) => {
       const q = new URLSearchParams({ kind });
       if (opts?.partyId) q.set("party_id", String(opts.partyId));
@@ -437,6 +684,7 @@ export const practiceApi = {
     },
     get: (id: number) => apiRequest<PracticeDocument>(`/practice/documents/${id}`),
     preview: (id: number) => apiRequest<DocumentPreview>(`/practice/documents/${id}/preview`),
+    pdf: (id: number) => fetchAuthenticatedBlob(`/practice/documents/${id}/pdf`),
     batchPreview: (ids: number[]) =>
       apiRequest<DocumentPreview>("/practice/documents/batch-preview", {
         method: "POST",
@@ -459,6 +707,7 @@ export const practiceApi = {
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+          ...mobileDeviceHeader(),
         },
         cache: "no-store",
       });
@@ -489,6 +738,7 @@ export const practiceApi = {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+          ...mobileDeviceHeader(),
         },
         body: JSON.stringify({ ids }),
         cache: "no-store",
@@ -511,6 +761,11 @@ export const practiceApi = {
       }
       return new Blob([bytes], { type: "application/pdf" });
     },
+    creditNote: (id: number, reason: string) =>
+      apiRequest<PracticeDocument>(`/practice/documents/${id}/credit-note`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
     paymentReceived: (
       id: number,
       body?: {
@@ -655,6 +910,22 @@ export const practiceApi = {
         method: "POST",
         body: JSON.stringify(body),
       }),
+    split: (body: {
+      project_id: number;
+      description: string;
+      incurred_on?: string | null;
+      supplier_id?: number | null;
+      vendor_name?: string | null;
+      company_amount: number;
+      company_ledger_id: number;
+      staff_amount: number;
+      staff_ledger_id: number;
+      staff_id: number;
+    }) =>
+      apiRequest<PracticeExpense[]>("/practice/expenses/split", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
     update: (
       expenseId: number,
       body: {
@@ -677,5 +948,64 @@ export const practiceApi = {
         method: "PATCH",
         body: JSON.stringify(body),
       }),
+  },
+  admin: {
+    cabinet: (folderId?: number | null) => {
+      const q = new URLSearchParams();
+      if (folderId != null) q.set("folder_id", String(folderId));
+      const suffix = q.toString() ? `?${q}` : "";
+      return apiRequest<AdminCabinet>(`/practice/admin/cabinet${suffix}`);
+    },
+    search: (query: string) =>
+      apiRequest<AdminSearch>(`/practice/admin/search?q=${encodeURIComponent(query)}`),
+    createFolder: (body: { name: string; parent_id?: number | null }) =>
+      apiRequest<AdminFolder>("/practice/admin/folders", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    updateFolder: (id: number, body: { name?: string; parent_id?: number | null }) =>
+      apiRequest<AdminFolder>(`/practice/admin/folders/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    deleteFolder: (id: number) =>
+      apiRequest<void>(`/practice/admin/folders/${id}`, { method: "DELETE" }),
+    upload: (file: File, label: string, folderId?: number | null) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("label", label);
+      if (folderId != null) fd.append("folder_id", String(folderId));
+      return apiRequest<AdminDocument>("/practice/admin/documents", { method: "POST", body: fd });
+    },
+    updateDocument: (id: number, body: { label?: string; folder_id?: number | null }) =>
+      apiRequest<AdminDocument>(`/practice/admin/documents/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    deleteDocument: (id: number) =>
+      apiRequest<void>(`/practice/admin/documents/${id}`, { method: "DELETE" }),
+    fileBlob: async (id: number, download = false): Promise<Blob> => {
+      const token = getAuthToken();
+      const profileId = getStoredProfileId();
+      const q = download ? "?download=true" : "";
+      const res = await fetch(`${API_BASE}/practice/admin/documents/${id}/file${q}`, {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        let detail = res.statusText;
+        try {
+          const body = await res.json();
+          detail = body.detail || detail;
+        } catch {
+          /* ignore */
+        }
+        throw new Error(typeof detail === "string" ? detail : "Could not open that document");
+      }
+      return res.blob();
+    },
   },
 };

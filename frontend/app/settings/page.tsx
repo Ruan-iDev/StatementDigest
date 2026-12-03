@@ -6,9 +6,9 @@ import { SETTINGS } from "@/modules/registry";
 
 const BLURB: Record<string, string> = {
   "/profiles": "Personal details and switch workspaces (never mixed).",
-  "/settings/data": "Where data lives on this PC. Backup and restore when you move devices.",
+  "/settings/data": "Keep the books on this PC, or link a Supabase account. Backup and restore when you move devices.",
   "/settings/preferences": "Financial year start and default currency — local only.",
-  "/settings/modules": "Show or hide Ledger Flow, Work Flow, and Cabinet Flow for this workspace.",
+  "/settings/modules": "Show or hide Ledger Flow, Work Flow, Cabinet Flow, and Stone Flow for this workspace.",
   "/settings/appearance": "Theme pack and light / dark. The whole app follows your choice.",
 };
 

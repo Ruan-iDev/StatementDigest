@@ -12,6 +12,7 @@ import {
 import { cn, formatMoney } from "@/lib/utils";
 import type { ReportKey, ReportMeta } from "@/lib/reports-meta";
 import { Button } from "@/components/ui/button";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -177,6 +178,7 @@ function PeriodBasedReportView({ reportKey, meta }: Props) {
   }, [load]);
 
   const [exporting, setExporting] = useState(false);
+  const { openPdf } = usePdfPreview();
 
   async function exportPdf() {
     if (selectedMonths.length === 0) return;
@@ -184,13 +186,14 @@ function PeriodBasedReportView({ reportKey, meta }: Props) {
     setError(null);
     try {
       const sorted = [...selectedMonths].sort();
-      await api.reports.downloadPlPdf({
+      const blob = await api.reports.downloadPlPdf({
         report_type: reportKey, // turnover | expenses | budget | cashflow
         period: "custom",
         date_from: `${sorted[0]}-01`,
         date_to: monthEnd(sorted[sorted.length - 1]),
         months: sorted.join(","),
       });
+      await openPdf(blob, meta.title);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "PDF export failed");
     } finally {
@@ -250,7 +253,7 @@ function PeriodBasedReportView({ reportKey, meta }: Props) {
           onClick={() => void exportPdf()}
           disabled={!report || loading || exporting || selectedMonths.length === 0}
         >
-          {exporting ? "Exporting…" : "Export PDF"}
+          {exporting ? "Opening…" : "Export PDF"}
         </Button>
       </div>
 

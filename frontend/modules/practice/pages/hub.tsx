@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, Contact, FileBarChart, FileText, FolderOpen, Package, Receipt, Settings2, Users } from "lucide-react";
+import { Building2, FileBarChart, FileText, FolderOpen, Package, Receipt, Settings2, Shield, Users } from "lucide-react";
 import { HubTile } from "@/components/hub-tile";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { practiceApi } from "@/modules/practice/lib/api";
@@ -112,12 +112,11 @@ export function PracticeHubPage() {
         />
         <HubTile
           compact
-          href="/practice/staff"
-          title="Staff"
-          description="People you pay on jobs. Wages and later payslips."
-          icon={Contact}
+          href="/practice/admin"
+          title="Admin"
+          description="Staff, and a cabinet for practice documents."
+          icon={Shield}
           accent="cyan"
-          badge={stats ? stats.staff_count ?? 0 : "…"}
         />
         <HubTile
           compact

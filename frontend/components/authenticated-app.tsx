@@ -19,6 +19,8 @@ import { TrialGate } from "@/components/trial-gate";
 import { LicenseProvider } from "@/components/license-provider";
 import { ModuleFlagsProvider } from "@/modules/practice/flags-provider";
 import { WorkspaceZoom } from "@/components/workspace-zoom";
+import { CloudSetupModal } from "@/components/cloud-setup-modal";
+import { PhoneLinkPrompt } from "@/components/phone-link-prompt";
 
 /** Full app chrome — only mounted after a session is active. */
 export function AuthenticatedApp({ children }: { children: React.ReactNode }) {
@@ -63,6 +65,8 @@ export function AuthenticatedApp({ children }: { children: React.ReactNode }) {
         {guideOpen && (
           <FirstTimeAppGuide onFinished={() => setGuideOpen(false)} />
         )}
+        <CloudSetupModal />
+        <PhoneLinkPrompt />
       </div>
     </LicenseProvider>
   );

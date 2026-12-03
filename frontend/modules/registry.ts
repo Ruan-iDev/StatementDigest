@@ -14,13 +14,14 @@ import {
   Palette,
   Receipt,
   Settings2,
+  Shield,
   SlidersHorizontal,
   Upload,
   UserRound,
   ListTodo,
   Users,
   Building2,
-  Contact,
+  Gem,
   Workflow,
   Zap,
 } from "lucide-react";
@@ -37,7 +38,7 @@ export type ModuleNavItem = {
   match?: string;
 };
 
-export type AppModuleId = "ledger-flow" | "work-flow" | "cabinet-flow" | "settings";
+export type AppModuleId = "ledger-flow" | "work-flow" | "cabinet-flow" | "stone-flow" | "settings";
 
 export type AppModule = {
   id: AppModuleId;
@@ -68,7 +69,7 @@ export const LEDGER_FLOW: AppModule = {
   name: "Ledger Flow",
   subtitle: "Accounting",
   description: "Statements, transactions, reporting, ledgers, and rules.",
-  href: "/",
+  href: "/ledger",
   accent: "violet",
   icon: BookOpen,
   items: [
@@ -175,10 +176,11 @@ export const WORK_FLOW: AppModule = {
       accent: "violet",
     },
     {
-      href: "/practice/staff",
-      label: "Staff",
-      icon: Contact,
+      href: "/practice/admin",
+      label: "Admin",
+      icon: Shield,
       accent: "cyan",
+      match: "/practice/admin",
     },
     {
       href: "/practice/products",
@@ -239,19 +241,19 @@ export const CABINET_FLOW: AppModule = {
       href: "/cabinet/jobcards",
       label: "Jobcards",
       icon: ClipboardList,
-      accent: "cyan",
+      accent: "magenta",
     },
     {
       href: "/cabinet/projects",
       label: "Projects",
       icon: FolderOpen,
-      accent: "cyan",
+      accent: "amber",
     },
     {
       href: "/cabinet/cabinets",
       label: "Cabinets",
       icon: Boxes,
-      accent: "cyan",
+      accent: "violet",
     },
     {
       href: "/cabinet/products",
@@ -262,7 +264,49 @@ export const CABINET_FLOW: AppModule = {
   ],
 };
 
-export const APP_MODULES: AppModule[] = [LEDGER_FLOW, WORK_FLOW, CABINET_FLOW, SETTINGS];
+export const STONE_FLOW: AppModule = {
+  id: "stone-flow",
+  name: "Stone Flow",
+  subtitle: "Stone",
+  description: "Stone desk. Clients, projects, and products are shared with Work Flow.",
+  href: "/stone",
+  accent: "lime",
+  icon: Gem,
+  items: [
+    {
+      href: "/stone/clients",
+      label: "Clients",
+      icon: Users,
+      accent: "lime",
+    },
+    {
+      href: "/stone/jobcards",
+      label: "Jobcards",
+      icon: ClipboardList,
+      accent: "amber",
+    },
+    {
+      href: "/stone/projects",
+      label: "Projects",
+      icon: FolderOpen,
+      accent: "magenta",
+    },
+    {
+      href: "/stone/grouped-units",
+      label: "Grouped Units",
+      icon: Boxes,
+      accent: "cyan",
+    },
+    {
+      href: "/stone/products",
+      label: "Products",
+      icon: Package,
+      accent: "violet",
+    },
+  ],
+};
+
+export const APP_MODULES: AppModule[] = [WORK_FLOW, LEDGER_FLOW, CABINET_FLOW, STONE_FLOW, SETTINGS];
 
 /** App-wide settings. Wipe stays on Ledger Flow even though its URL is under /settings. */
 export function isSettingsPath(pathname: string): boolean {
@@ -272,11 +316,19 @@ export function isSettingsPath(pathname: string): boolean {
 }
 
 export function isWorkFlowPath(pathname: string): boolean {
-  return pathname === "/practice" || pathname.startsWith("/practice/");
+  return (
+    pathname === "/" ||
+    pathname === "/practice" ||
+    pathname.startsWith("/practice/")
+  );
 }
 
 export function isCabinetFlowPath(pathname: string): boolean {
   return pathname === "/cabinet" || pathname.startsWith("/cabinet/");
+}
+
+export function isStoneFlowPath(pathname: string): boolean {
+  return pathname === "/stone" || pathname.startsWith("/stone/");
 }
 
 export function isFlowPath(pathname: string): boolean {
@@ -284,12 +336,14 @@ export function isFlowPath(pathname: string): boolean {
   if (isSettingsPath(pathname)) return false;
   if (isWorkFlowPath(pathname)) return false;
   if (isCabinetFlowPath(pathname)) return false;
+  if (isStoneFlowPath(pathname)) return false;
   return true;
 }
 
 export function moduleForPath(pathname: string): AppModule | null {
   if (isSettingsPath(pathname)) return SETTINGS;
   if (isCabinetFlowPath(pathname)) return CABINET_FLOW;
+  if (isStoneFlowPath(pathname)) return STONE_FLOW;
   if (isWorkFlowPath(pathname)) return WORK_FLOW;
   if (isFlowPath(pathname)) return LEDGER_FLOW;
   return null;
@@ -297,6 +351,14 @@ export function moduleForPath(pathname: string): AppModule | null {
 
 export function itemIsActive(item: ModuleNavItem, pathname: string): boolean {
   const base = item.match || item.href;
+  if (item.href === "/practice/admin") {
+    return (
+      pathname === "/practice/admin" ||
+      pathname.startsWith("/practice/admin/") ||
+      pathname === "/practice/staff" ||
+      pathname.startsWith("/practice/staff/")
+    );
+  }
   if (item.href === "/practice/projects" || base === "/practice/projects") {
     return (
       pathname === "/practice/projects" ||
@@ -316,6 +378,9 @@ export function itemIsActive(item: ModuleNavItem, pathname: string): boolean {
   }
   if (item.href === "/reports") {
     return pathname === "/reports" || pathname.startsWith("/reports/");
+  }
+  if (item.href === "/stone/jobcards") {
+    return pathname === "/stone/jobcards" || pathname === "/stone/jobcard" || pathname.startsWith("/stone/jobcard/");
   }
   return pathname === base || pathname.startsWith(base + "/");
 }

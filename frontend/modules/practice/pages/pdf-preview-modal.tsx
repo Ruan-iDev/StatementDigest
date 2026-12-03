@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { FileDown, Printer, X } from "lucide-react";
+import { FileDown, Printer, Share2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isDesktopApp } from "@/lib/desktop";
 import { practiceApi } from "@/modules/practice/lib/api";
@@ -19,6 +19,10 @@ type Props = {
   documentIds?: number[] | null;
   /** Ready-made PDF when this preview is not a saved quote/invoice. */
   pdfBlob?: Blob | null;
+  /** Cutting report only. Quotes stay portrait. Other PDFs follow the first page. */
+  landscape?: boolean;
+  /** Shown while the pages are still being prepared, or when that fails. */
+  notice?: string | null;
   onClose: () => void;
 };
 
@@ -105,9 +109,12 @@ export function PdfPreviewModal({
   documentId,
   documentIds,
   pdfBlob,
+  landscape = false,
+  notice = null,
   onClose,
 }: Props) {
-  const [busy, setBusy] = useState<"save" | "print" | null>(null);
+  const [busy, setBusy] = useState<"save" | "print" | "share" | null>(null);
+  const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   const [error, setError] = useState<string | null>(null);
   const printFrameRef = useRef<HTMLIFrameElement | null>(null);
   const printUrlRef = useRef<string | null>(null);
@@ -118,10 +125,13 @@ export function PdfPreviewModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && busy === null) onClose();
+      if (e.key !== "Escape" || busy !== null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open, onClose, busy]);
 
   useEffect(() => {
@@ -264,8 +274,9 @@ export function PdfPreviewModal({
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
     iframe.title = "Print";
-    iframe.style.cssText =
-      "position:fixed;left:-12000px;top:0;width:210mm;height:297mm;border:0;";
+    iframe.style.cssText = landscape
+      ? "position:fixed;left:-12000px;top:0;width:297mm;height:210mm;border:0;"
+      : "position:fixed;left:-12000px;top:0;width:210mm;height:297mm;border:0;";
     attachPrintFrame(iframe);
     const doc = iframe.contentDocument;
     const win = iframe.contentWindow;
@@ -274,17 +285,22 @@ export function PdfPreviewModal({
     }
     const titleSafe = title.replace(/</g, "");
     const imgs = pages.map((p) => `<img src="${p.data_url}" alt="" />`).join("");
+    const pageRule = landscape ? "A4 landscape" : "A4";
+    const imgWidth = landscape ? "297mm" : "210mm";
+    const imgHeight = landscape ? "210mm" : "297mm";
     doc.open();
     doc.write(`<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${titleSafe}</title>
       <style>
-        @page { size: A4; margin: 0; }
+        @page { size: ${pageRule}; margin: 0; }
         html, body { margin: 0; padding: 0; background: #fff; }
         img {
-          display: block; width: 210mm; max-width: 100%; height: auto;
-          page-break-after: always; page-break-inside: avoid;
+          display: block; width: ${imgWidth}; height: ${imgHeight}; max-width: 100%;
+          object-fit: contain; object-position: top center;
+          break-after: page; page-break-after: always;
+          break-inside: avoid; page-break-inside: avoid;
           -webkit-print-color-adjust: exact; print-color-adjust: exact;
         }
-        img:last-child { page-break-after: auto; }
+        img:last-child { break-after: auto; page-break-after: auto; }
       </style></head><body>${imgs}</body></html>`);
     doc.close();
     await waitForImages(doc);
@@ -330,13 +346,33 @@ export function PdfPreviewModal({
     }
   }
 
+  async function sharePdf() {
+    if (!pdfBlob || !navigator.share) return;
+    setBusy("share");
+    setError(null);
+    try {
+      const file = new File([pdfBlob], pdfFilename(title), { type: "application/pdf" });
+      const payload = { files: [file], title };
+      if (navigator.canShare && !navigator.canShare(payload)) {
+        await navigator.share({ title });
+      } else {
+        await navigator.share(payload);
+      }
+    } catch (e: unknown) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      setError(e instanceof Error ? e.message : "Could not share this PDF");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-6">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onMouseDown={onClose} aria-hidden />
       <div
         role="dialog"
         aria-modal="true"
-        className="relative z-10 flex h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-[hsl(var(--neon-lime)/0.45)] bg-[#525659] shadow-lg"
+        className={`relative z-10 flex h-[92vh] w-full flex-col overflow-hidden rounded-2xl border-2 border-[hsl(var(--neon-lime)/0.45)] bg-[#525659] shadow-lg ${landscape ? "max-w-[1200px]" : "max-w-5xl"}`}
       >
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/30 bg-card px-4 py-3">
           <div className="min-w-0">
@@ -347,6 +383,12 @@ export function PdfPreviewModal({
             {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {canShare && pdfBlob ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => void sharePdf()} disabled={busy !== null}>
+                <Share2 className="mr-1 h-3.5 w-3.5" />
+                {busy === "share" ? "Sharing…" : "Share"}
+              </Button>
+            ) : null}
             <Button
               type="button"
               size="sm"
@@ -367,17 +409,21 @@ export function PdfPreviewModal({
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-          <div className="mx-auto flex w-full max-w-[210mm] flex-col gap-4">
-            {pages.map((page) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={page.index}
-                src={page.data_url}
-                alt={`${title} page ${page.index + 1}`}
-                className="w-full bg-white shadow-md"
-              />
-            ))}
-          </div>
+          {pages.length === 0 ? (
+            <p className="py-16 text-center text-sm text-white/90">{notice || "No pages to show."}</p>
+          ) : (
+            <div className={`mx-auto flex w-full flex-col gap-4 ${landscape ? "max-w-[297mm]" : "max-w-[210mm]"}`}>
+              {pages.map((page) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={page.index}
+                  src={page.data_url}
+                  alt={`${title} page ${page.index + 1}`}
+                  className="w-full bg-white shadow-md"
+                />
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

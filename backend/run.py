@@ -32,7 +32,10 @@ def _setup_file_logging(frozen: bool) -> Path | None:
         return None
     path = Path(raw)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        from app.config import ensure_dir, write_boot_status
+
+        ensure_dir(path.parent)
+        write_boot_status("starting")
         logging.basicConfig(
             level=logging.INFO,
             format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -69,6 +72,12 @@ if __name__ == "__main__":
     )
 
     try:
+        from app.config import write_boot_status
+
+        write_boot_status("starting")
+        from app.oauth_callback_tls import start_local_https_callback
+
+        start_local_https_callback()
         if frozen:
             from app.main import app
 

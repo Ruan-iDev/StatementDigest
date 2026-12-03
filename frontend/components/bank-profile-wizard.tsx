@@ -172,7 +172,7 @@ export function BankProfileWizard({
   function finish() {
     handleClose();
     if (goDashboardOnSave && !isUpdate) {
-      router.push("/");
+      router.push("/ledger");
     }
   }
 

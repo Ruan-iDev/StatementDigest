@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import io
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, Sequence
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -17,6 +18,7 @@ from reportlab.platypus import (
     Flowable,
     HRFlowable,
     Image as RLImage,
+    KeepTogether,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -195,6 +197,37 @@ def invoice_is_paid(doc) -> bool:
     return getattr(doc, "kind", None) == "invoice" and getattr(doc, "status", None) == "paid"
 
 
+def invoice_is_cancelled(doc) -> bool:
+    return getattr(doc, "kind", None) == "invoice" and getattr(doc, "status", None) == "void"
+
+
+# Same red as the PAID stamp, without the stamp's transparency.
+_PAYMENT_RED = colors.Color(0.78, 0.08, 0.12)
+_PAYMENT_THANKS = "Thank you"
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _payment_date(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return f"{value.day} {_MONTHS[value.month - 1]} {value.year}"
+    return str(value).strip()
+
+
+def _receipt_rows(payments: Optional[Sequence[tuple]]) -> list[tuple[object, Decimal]]:
+    rows: list[tuple[object, Decimal]] = []
+    for item in payments or []:
+        when, raw = item[0], item[1]
+        amount = to_decimal(raw)
+        if amount <= Decimal("0.004"):
+            continue
+        rows.append((when, amount))
+    return rows
+
+
 def _draw_paid_stamp(canvas, _doc) -> None:
     """Red rubber-stamp overlay: PAID / Thank you. Drawn on every page."""
     page_w, page_h = A4
@@ -227,6 +260,8 @@ def generate_document_pdf(
     logo_path: Optional[str] = None,
     issuer: Optional[dict] = None,
     client: Optional[dict] = None,
+    payments: Optional[Sequence[tuple]] = None,
+    balance_due: Optional[Decimal] = None,
 ) -> bytes:
     buf = io.BytesIO()
     page = SimpleDocTemplate(
@@ -328,6 +363,21 @@ def generate_document_pdf(
         )
     )
     story.append(top)
+    if invoice_is_cancelled(doc):
+        cancel_style = ParagraphStyle(
+            "Cancelled",
+            parent=styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=11,
+            leading=13,
+            alignment=TA_CENTER,
+            textColor=colors.HexColor("#b91c1c"),
+            spaceBefore=2,
+        )
+        story.append(Paragraph("CANCELLED", cancel_style))
+        reason = (getattr(doc, "credit_reason", None) or "").strip()
+        if reason:
+            story.append(Paragraph(_esc(reason).replace("\n", "<br/>"), small))
     story.append(Spacer(1, 3 * mm))
     story.append(HRFlowable(width="100%", thickness=0.6, color=colors.HexColor("#94a3b8")))
     story.append(Spacer(1, 4 * mm))
@@ -383,7 +433,7 @@ def generate_document_pdf(
                     Paragraph("" if hide_money else _esc(_money(ln.amount, currency)), right),
                 ]
             )
-    table = Table(data, colWidths=widths, repeatRows=1)
+    table = Table(data, colWidths=widths, repeatRows=1, splitByRow=1, splitInRow=0)
     table.setStyle(
         TableStyle(
             [
@@ -407,23 +457,84 @@ def generate_document_pdf(
         subtotal = to_decimal(getattr(doc, "subtotal", None) or doc.amount)
         vat_amt = to_decimal(getattr(doc, "vat_amount", None) or 0)
         total = to_decimal(doc.amount)
-        totals = [
+        shown_total = total if vat_on else subtotal
+        receipts = _receipt_rows(payments) if doc.kind == "invoice" else []
+        if invoice_is_cancelled(doc):
+            receipts = []
+            balance_due = Decimal("0")
+        if balance_due is None and receipts:
+            paid = sum((amount for _, amount in receipts), Decimal("0"))
+            balance_due = shown_total - paid
+        due = to_decimal(balance_due) if balance_due is not None else Decimal("0")
+        if due < 0:
+            due = Decimal("0")
+        show_due = bool(receipts) and due > Decimal("0.004")
+        pay_style = ParagraphStyle(
+            "PayNote",
+            parent=styles["Normal"],
+            fontName="Helvetica",
+            fontSize=7.5,
+            leading=9,
+            alignment=TA_RIGHT,
+            textColor=_PAYMENT_RED,
+        )
+        due_style = ParagraphStyle(
+            "DueNote",
+            parent=styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=9,
+            leading=11,
+            alignment=TA_RIGHT,
+            textColor=_PAYMENT_RED,
+        )
+        totals: list = [
             ["Subtotal", _money(subtotal, currency)],
             ["VAT", _money(vat_amt, currency)],
-            ["Total", _money(total if vat_on else subtotal, currency)],
+            ["Total", _money(shown_total, currency)],
         ]
-        tot = Table(totals, colWidths=[40 * mm, 40 * mm], hAlign="RIGHT")
-        tot.setStyle(
-            TableStyle(
+        for index, (when, amount) in enumerate(receipts, start=1):
+            dated = _payment_date(when)
+            note = f"Payment {index}"
+            if dated:
+                note = f"{note} · {dated}"
+            note = f"{note} · {_PAYMENT_THANKS}"
+            totals.append(
                 [
-                    ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
-                    ("FONTSIZE", (0, 0), (-1, -1), 9),
-                    ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 2),
+                    Paragraph(_esc(note), pay_style),
+                    Paragraph(_esc(_money(amount, currency)), pay_style),
                 ]
             )
-        )
-        story.append(tot)
+        if show_due:
+            totals.append(
+                [
+                    Paragraph("Balance due", due_style),
+                    Paragraph(_esc(_money(due, currency)), due_style),
+                ]
+            )
+        label_w = 92 * mm if receipts else 40 * mm
+        amount_w = 32 * mm if receipts else 40 * mm
+        tot = Table(totals, colWidths=[label_w, amount_w], hAlign="RIGHT")
+        style_cmds = [
+            ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
+            ("FONTSIZE", (0, 0), (-1, 2), 9),
+            ("FONTNAME", (0, 2), (-1, 2), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+            ("LEFTPADDING", (0, 0), (-1, -1), 2),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]
+        if receipts:
+            style_cmds.append(("TOPPADDING", (0, 3), (-1, 3), 5))
+            style_cmds.append(("TEXTCOLOR", (0, 3), (-1, 2 + len(receipts)), _PAYMENT_RED))
+            style_cmds.append(("FONTSIZE", (0, 3), (-1, 2 + len(receipts)), 7.5))
+        if show_due:
+            due_row = 3 + len(receipts)
+            style_cmds.append(("TEXTCOLOR", (0, due_row), (-1, due_row), _PAYMENT_RED))
+            style_cmds.append(("FONTNAME", (0, due_row), (-1, due_row), "Helvetica-Bold"))
+            style_cmds.append(("FONTSIZE", (0, due_row), (-1, due_row), 9))
+        tot.setStyle(TableStyle(style_cmds))
+        story.append(KeepTogether([tot]))
 
     bank = getattr(doc, "bank_snapshot", None) or {}
     if not is_rfq and any(bank.get(k) for k in ("bank_name", "bank_account_number", "bank_account_name")):
@@ -495,6 +606,56 @@ def merge_pdfs(blobs: list[bytes]) -> bytes:
         dest.close()
         for src in sources:
             src.close()
+
+
+PREVIEW_MAX_BYTES = 25 * 1024 * 1024
+PREVIEW_MAX_PAGES = 40
+
+
+def preview_upload(pdf_bytes: bytes) -> dict:
+    """PNG pages for any PDF the print preview is asked to show.
+
+    The first page is landscape when it is wider than it is tall. Quotes and
+    invoices stay on their own preview route; this is the shared path.
+    """
+    raw = bytes(pdf_bytes or b"")
+    if not raw.startswith(b"%PDF"):
+        raise ValueError("That file is not a PDF.")
+    if len(raw) > PREVIEW_MAX_BYTES:
+        raise ValueError("This PDF is larger than 25 MB.")
+
+    import base64
+
+    import pypdfium2 as pdfium
+
+    try:
+        pdf = pdfium.PdfDocument(raw)
+    except Exception as exc:
+        raise ValueError("That file is not a PDF.") from exc
+    try:
+        count = len(pdf)
+        if count < 1:
+            raise ValueError("This PDF has no pages.")
+        if count > PREVIEW_MAX_PAGES:
+            raise ValueError("This PDF has more than 40 pages.")
+        width, height = pdf[0].get_size()
+        landscape = float(width) > float(height)
+    finally:
+        pdf.close()
+
+    pngs = rasterize_pdf_pages(raw)
+    if not pngs:
+        raise ValueError("This PDF has no pages.")
+    return {
+        "landscape": landscape,
+        "pages": [
+            {
+                "index": i,
+                "data_url": "data:image/png;base64," + base64.b64encode(png).decode("ascii"),
+            }
+            for i, png in enumerate(pngs)
+        ],
+    }
 
 
 def rasterize_pdf_pages(pdf_bytes: bytes, *, resolution: int = 288) -> list[bytes]:
@@ -692,7 +853,7 @@ def generate_supplier_statement_pdf(
                 Paragraph(_esc(_money(ex.get("amount"), currency)), right),
             ]
         )
-    table = Table(data, colWidths=widths, repeatRows=1)
+    table = Table(data, colWidths=widths, repeatRows=1, splitByRow=1, splitInRow=0)
     table.setStyle(
         TableStyle(
             [
@@ -725,6 +886,6 @@ def generate_supplier_statement_pdf(
             ]
         )
     )
-    story.append(tot)
+    story.append(KeepTogether([tot]))
     page.build(story)
     return buf.getvalue()

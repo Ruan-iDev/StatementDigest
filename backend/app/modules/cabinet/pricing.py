@@ -6,7 +6,7 @@ and linear products of the same catalogue item are added into one measured line.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from app.modules.cabinet.sheets import piece_count, sheet_count
@@ -48,6 +48,13 @@ class PriceLine:
 
 
 @dataclass
+class PricePiece:
+    quantity: Decimal
+    length_mm: Decimal
+    width_mm: Decimal
+
+
+@dataclass
 class PriceRow:
     product_id: int | None
     name: str
@@ -59,6 +66,7 @@ class PriceRow:
     line_ex_vat: Decimal
     vat_amount: Decimal
     line_total: Decimal
+    pieces: list[PricePiece] = field(default_factory=list)
 
 
 def _basis(family: str, price_basis: str | None) -> str:
@@ -111,6 +119,25 @@ def _row(
         vat_amount=vat,
         line_total=total,
     )
+
+
+def _size_lines(group: list[PriceLine]) -> list[PricePiece]:
+    sizes: list[PricePiece] = []
+    for line in group:
+        if line.quantity <= 0:
+            continue
+        length = line.length_mm
+        width = line.width_mm
+        if length is None or width is None or length <= 0 or width <= 0:
+            continue
+        sizes.append(
+            PricePiece(
+                quantity=Decimal(line.quantity).quantize(Decimal("0.001")),
+                length_mm=length,
+                width_mm=width,
+            )
+        )
+    return sizes
 
 
 def _positive(line: PriceLine, strict: bool) -> bool:
@@ -205,6 +232,15 @@ def _material_row(
     basis = _basis(family, product.price_basis)
     unit = Decimal(product.retail_price).quantize(Decimal("0.01"))
     name = product.name
+    # Every Square Meter product is the entered area times the retail per m².
+    # A partly used sheet is not rounded up to one full sheet.
+    if family == "square_meter":
+        area = _area(name, group, strict)
+        if area <= 0:
+            return None
+        row = _row(product.id, name, family, "", area, "m²", unit, vat_on, vat_rate)
+        row.pieces = _size_lines(group)
+        return row
     if family in SHEET_HOSTS and product.cut_and_edge:
         pieces = _sheet_pieces(name, group, strict)
         if not pieces:

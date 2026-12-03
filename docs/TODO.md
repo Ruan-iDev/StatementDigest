@@ -1,6 +1,6 @@
 # TODO — living backlog
 
-**Last updated:** 2026-10-08 · **App version: 2.1.4** · portable EXE `Flow-2.1.4-Portable.exe`  
+**Last updated:** 2026-11-23 · **App version: 2.1.6** · portable EXE `Flow-2.1.6-Portable.exe` (that exe does not include the 2026-11-23 sync work)  
 **How to use:** Move items between sections as work finishes. Add new items from product conversations. After any session, update **Status snapshot**.  
 **Release notes:** [RELEASE_NOTES.md](./RELEASE_NOTES.md)
 
@@ -11,7 +11,7 @@
 | Area | Status |
 |------|--------|
 | Local app run (FE + BE) | Working on **UI :3470 / API :8470** (`run.py` default **no auto-reload** — set `LEDGERFLOW_RELOAD=1` for watch mode) |
-| Portable EXE | **v2.1.4** `Flow-2.1.4-Portable.exe` |
+| Portable EXE | **v2.1.6** `Flow-2.1.6-Portable.exe` |
 | Work Flow · costing / print | **Shipped in v2.1.3** — Project Flow + Costing Sheet, wages/expense highlights, print preview (white paper), traveling, absences |
 | Soft grey + neon hub UI | Done |
 | Auth (login / guest / first-time setup) | Done v1.3 |
@@ -29,15 +29,18 @@
 | P&L / PDF letterhead | Partial — polish after real data |
 | Product docs in `docs/` | Living — refreshed 2026-09-16 |
 | **Cabinet Flow** (new module) | Production desk open 2026-10-02. Jobcard still coming soon — [CABINET_FLOW.md](./CABINET_FLOW.md) |
-| **Go Mobile/Online** | **Locked 2026-10-07. Not started.** Next big move — see the section below |
+| **Go Mobile/Online** | Phone app, one-device lock, and usage meters are still unbuilt. See below |
+| **Cloud sync (dev source, 2026-11-23)** | Working file stays local SQLite. Changed rows sync in the background. Login and logout wait on a full check. Offline quote, invoice, and RFQ numbers use an `s-` tag. **Not in the v2.1.6 exe** |
 
 ---
 
 ## Next big move — Go Mobile/Online
 
-Locked with the owner on 2026-10-07. Build this when the phone/cloud slice starts. Until then the app stays the local SQLite database on this PC. Discovery capture in the next-phase list below stays the current PC work. Go Mobile/Online is the named move after that.
+Locked with the owner on 2026-10-07. The phone app, the one-device lock, and the usage meters in this section are still unbuilt.
 
-One private database per Flow login. The PC and the phone take turns on it. Several people do not edit the same books at once. Two SQLite files are not merged.
+**2026-11-23, in the dev server only.** The working file on this PC is still local SQLite (`Documents\LedgerFlow\Data\ledgerflow.db`). When the Supabase link is live, changed rows copy in the background about every 10 minutes. A newer stamp wins. Do not upload the whole file on each sync, and do not send ordinary requests to Postgres. The installed v2.1.6 exe still reads Supabase directly and stays slow until the next desktop build. Details and the resume point are in the root [devlog](../devlog.md) for 2026-11-23.
+
+Each PC keeps its own SQLite file. Several people do not edit the same books at once. Same-number inserts from two offline devices are held, not overwritten. Quote, invoice, and RFQ display numbers are separate from those row ids: if the cloud check has not confirmed the sequence, a new one is saved as `s-INV-001` (or `s-QTE-` / `s-RFQ-`) and replaced with the next real number after a successful sync.
 
 ### 1 — Settings → Database switch
 Page: `/settings/data`.
@@ -134,14 +137,15 @@ Work only on **`feature/practice-module`**. See [MODULES.md](./MODULES.md).
 - [x] Quote, invoice, and RFQ Back returns to the list, file, project, or report that opened the document
 - [ ] Merge to `Develop---EXE-Build` only when a slice is shippable
 
-### 5 — Cabinet Flow (production desk — jobcard still coming soon)
-Full write-up: [CABINET_FLOW.md](./CABINET_FLOW.md). Plug-in rules: [MODULES.md](./MODULES.md).
+### 5 — Cabinet Flow (production desk)
+Full write-up: [CABINET_FLOW.md](./CABINET_FLOW.md). Hand placement on the shared cutting report: [Hand placement, 2026-11-19](./CABINET_FLOW.md#hand-placement-2026-11-19). Plug-in rules: [MODULES.md](./MODULES.md).
 - [x] Sidebar module tile + production desk (clients, projects, products) — 2026-10-02
 - [x] Products families on the shared catalogue (timber, square meter, linear meter, quantitative, labour)
-- [x] CF client file is a job library. New jobcard is coming soon
-- [x] CF project file shows assigned jobs only (empty until jobcards exist)
-- [ ] Jobcard brief, then job records and assignment to projects
-- [ ] Settings → Modules On/Off for Cabinet Flow — with the first real jobcard slice
+- [x] CF client file is a job library. Jobcards are open. Stone Flow uses the same jobcard screen
+- [x] CF project file shows assigned jobs only
+- [x] Cutting report popup, drag, edge marks with the letter on the instruction list, turn into open space, keep offcuts measured on drop, and rectangle, square, and circle cut-outs — 2026-11-19
+- [ ] Cabinet constructor, saw-file export, and moving a part onto a different sheet
+- [ ] Settings → Modules On/Off for Cabinet Flow — confirm the live switch still matches this list
 
 ---
 

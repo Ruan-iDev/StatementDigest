@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { practiceApi } from "@/modules/practice/lib/api";
 import { tradingAsLine } from "@/modules/practice/pages/client-picker";
 import { PartyFormModal, type PartyLogoChange } from "@/modules/practice/pages/party-form";
-import { openPdfPreview } from "@/modules/practice/lib/pdf-preview";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 import {
   documentEditorHref,
   expenseQuantityLabel,
@@ -22,8 +22,17 @@ import {
   type SupplierStatement,
 } from "@/modules/practice/lib/types";
 
-export function PracticeSupplierFilePage() {
+type SupplierFileProps = {
+  homeHref?: string;
+  moduleLabel?: string;
+};
+
+export function PracticeSupplierFilePage({
+  homeHref = "/practice/suppliers",
+  moduleLabel = "Work Flow",
+}: SupplierFileProps = {}) {
   const router = useRouter();
+  const { openPdf } = usePdfPreview();
   const search = useSearchParams();
   const id = Number(search.get("id") || "");
   const [data, setData] = useState<SupplierStatement | null>(null);
@@ -69,14 +78,14 @@ export function PracticeSupplierFilePage() {
     <div className="space-y-6">
       <header className="space-y-1">
         <Link
-          href="/practice/suppliers"
+          href={homeHref}
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-3 w-3" />
           Suppliers
         </Link>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-[hsl(var(--neon-violet))]">
-          Supplier statement
+          {moduleLabel} · Supplier
         </p>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -100,7 +109,7 @@ export function PracticeSupplierFilePage() {
                       documentEditorHref({
                         kind: "rfq",
                         partyId: party.id,
-                        from: `/practice/suppliers/file?id=${party.id}`,
+                        from: `${homeHref}/file?id=${party.id}`,
                       })
                     )
                   }
@@ -118,7 +127,7 @@ export function PracticeSupplierFilePage() {
                     try {
                       setError(null);
                       const blob = await practiceApi.parties.statementPdf(party.id);
-                      openPdfPreview(blob, `Supplier statement · ${party.name}`);
+                      await openPdf(blob, `Supplier statement · ${party.name}`);
                     } catch (e: unknown) {
                       setError(e instanceof Error ? e.message : "Could not open statement");
                     }
@@ -177,7 +186,7 @@ export function PracticeSupplierFilePage() {
                     documentEditorHref({
                       kind: "rfq",
                       id: row.id,
-                      from: `/practice/suppliers/file?id=${id}`,
+                      from: `${homeHref}/file?id=${id}`,
                     })
                   )
                 }

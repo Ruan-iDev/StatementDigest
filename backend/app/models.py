@@ -290,6 +290,21 @@ class AuthSession(Base):
     user: Mapped["AppUser"] = relationship(back_populates="sessions")
 
 
+class WebAuthnCredential(Base):
+    """A phone fingerprint or face sign-in. The password is not stored."""
+
+    __tablename__ = "webauthn_credentials"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("app_users.id"), nullable=False, index=True)
+    credential_id: Mapped[str] = mapped_column(String(400), unique=True, nullable=False)
+    public_key: Mapped[str] = mapped_column(Text, nullable=False)
+    sign_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    user: Mapped["AppUser"] = relationship()
+
+
 class DisclaimerAcceptance(Base):
     """Audit log: user accepted upload disclaimer before processing statements."""
 

@@ -7,7 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { TypeaheadSelect } from "@/components/ui/typeahead-select";
+import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { practiceApi } from "@/modules/practice/lib/api";
+import { upscaleProductImage } from "@/modules/practice/lib/upscale-image";
 import {
   defaultPriceBasis,
   priceBasisOf,
@@ -23,13 +25,13 @@ type Props = {
   defaultMarkup?: string | number | null;
   categories?: string[];
   onClose: () => void;
-  onSave: (body: ProductWrite) => Promise<void>;
+  onSave: (body: ProductWrite) => Promise<PracticeProduct>;
 };
 
 const FAMILY_LABEL: Record<string, string> = {
   timber: "Timber",
-  square_meter: "Square meter",
-  linear_meter: "Linear meter",
+  square_meter: "Square Meter",
+  linear_meter: "Linear Meter",
   quantitative: "Quantitative",
   labour: "Labour",
 };
@@ -45,6 +47,8 @@ const empty: ProductWrite = {
   max_width_mm: "",
   thickness_mm: "",
   cut_and_edge: false,
+  has_grain: false,
+  allow_turn: true,
   price_basis: null,
   linked_labour: [],
   cost_price: "",
@@ -112,8 +116,13 @@ export function ProductFormModal({
   const basis = priceBasisOf(activeFamily, form.price_basis);
   const sheetHost =
     activeFamily === "timber" || activeFamily === "square_meter" || activeFamily === "quantitative";
+  const boardFamily = activeFamily === "timber" || activeFamily === "square_meter";
+  const pictureFamily = boardFamily;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pictureFile, setPictureFile] = useState<File | null>(null);
+  const [pictureUrl, setPictureUrl] = useState<string | null>(null);
+  const [removePicture, setRemovePicture] = useState(false);
   const [labourChoices, setLabourChoices] = useState<PracticeProduct[]>([]);
   const [linking, setLinking] = useState(false);
   const [labourId, setLabourId] = useState("");
@@ -139,6 +148,8 @@ export function ProductFormModal({
         max_width_mm: priceField(initial.max_width_mm),
         thickness_mm: priceField(initial.thickness_mm),
         cut_and_edge: Boolean(initial.cut_and_edge),
+        has_grain: Boolean(initial.has_grain),
+        allow_turn: initial.allow_turn !== false,
         price_basis: priceBasisOf(initial.family || family, initial.price_basis),
         linked_labour: (initial.linked_labour || []).map((link) => ({
           labour_product_id: link.labour_product_id,
@@ -157,8 +168,29 @@ export function ProductFormModal({
     setLinking(false);
     setLabourId("");
     setLabourQty("1");
+    setPictureFile(null);
+    setRemovePicture(false);
     setError(null);
+    setPictureUrl((current) => {
+      if (current && current.startsWith("blob:")) URL.revokeObjectURL(current);
+      return null;
+    });
   }, [open, initial, family]);
+
+  useEffect(() => {
+    if (!open || !pictureFamily || !initial?.id || !initial.has_image) return;
+    let cancelled = false;
+    let url: string | null = null;
+    void practiceApi.products.imageDataUrl(initial.id).then((next) => {
+      if (cancelled || !next) return;
+      url = next;
+      setPictureUrl(next);
+    });
+    return () => {
+      cancelled = true;
+      if (url && url.startsWith("blob:")) URL.revokeObjectURL(url);
+    };
+  }, [open, pictureFamily, initial]);
 
   useEffect(() => {
     if (!open || !sheetHost) return;
@@ -280,7 +312,7 @@ export function ProductFormModal({
     setBusy(true);
     try {
       setError(null);
-      await onSave({
+      const saved = await onSave({
         name: form.name.trim(),
         category: form.category?.trim() || null,
         description: form.description?.trim() || null,
@@ -291,6 +323,8 @@ export function ProductFormModal({
         max_width_mm: sheet && form.max_width_mm !== "" ? form.max_width_mm : null,
         thickness_mm: sheet && form.thickness_mm !== "" ? form.thickness_mm : null,
         cut_and_edge: Boolean(form.cut_and_edge),
+        has_grain: boardFamily && Boolean(form.has_grain),
+        allow_turn: boardFamily ? !form.has_grain && form.allow_turn !== false : true,
         price_basis: basisOptions.length ? basis : null,
         linked_labour: sheetHost
           ? (form.linked_labour || []).map((link) => ({
@@ -303,6 +337,14 @@ export function ProductFormModal({
           form.markup_percent === "" || form.markup_percent == null ? null : form.markup_percent,
         retail_price: form.retail_price === "" || form.retail_price == null ? "0" : form.retail_price,
       });
+      if (pictureFamily && saved?.id) {
+        if (pictureFile) {
+          const prepared = await upscaleProductImage(pictureFile);
+          await practiceApi.products.uploadImage(saved.id, prepared);
+        } else if (removePicture) {
+          await practiceApi.products.clearImage(saved.id);
+        }
+      }
       onClose();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not save");
@@ -364,6 +406,59 @@ export function ProductFormModal({
             className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
+        {pictureFamily ? (
+          <div className="space-y-2 sm:col-span-2">
+            <Label>Picture</Label>
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="h-24 w-36 overflow-hidden rounded-md border border-border bg-muted/40">
+                {pictureUrl && !removePicture ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={pictureUrl} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full items-center justify-center px-2 text-center text-[10px] text-muted-foreground">
+                    No picture
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <Input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] || null;
+                    setPictureFile(file);
+                    setRemovePicture(false);
+                    setPictureUrl((current) => {
+                      if (current?.startsWith("blob:")) URL.revokeObjectURL(current);
+                      return file ? URL.createObjectURL(file) : current;
+                    });
+                  }}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  PNG, JPG, or WEBP. Flow enlarges a small picture before it is saved. The optimizer lays the cut
+                  parts over it.
+                </p>
+                {pictureUrl || initial?.has_image ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setPictureFile(null);
+                      setRemovePicture(true);
+                      setPictureUrl((current) => {
+                        if (current?.startsWith("blob:")) URL.revokeObjectURL(current);
+                        return null;
+                      });
+                    }}
+                  >
+                    Remove picture
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
         <label className="flex items-start gap-2 sm:col-span-2 text-sm">
           <input
             type="checkbox"
@@ -375,7 +470,7 @@ export function ProductFormModal({
             <span className="font-medium">Cut and Edge</span>
             <span className="mt-0.5 block text-[11px] text-muted-foreground">
               Off by default. The jobcard adds this product as it is, and the optimizer skips it.
-              On asks for the cut size. Timber, square metre, and quantitative products can then
+              On asks for the cut size. Timber, Square Meter, and quantitative products can then
               link labour that follows the sheets those pieces use.
             </span>
           </span>
@@ -474,6 +569,37 @@ export function ProductFormModal({
                 placeholder={sheet === "square_meter" ? "2500" : sheet === "timber" ? "1830" : ""}
               />
             </div>
+            {boardFamily ? (
+              <>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Has grain?</Label>
+                  <ToggleSwitch
+                    checked={Boolean(form.has_grain)}
+                    onChange={(next) => set("has_grain", next)}
+                    labelOn="Yes"
+                    labelOff="No"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Yes keeps each part in the length and width you enter and draws a grain arrow. Turning stays off.
+                  </p>
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Allow parts to be turned?</Label>
+                  <ToggleSwitch
+                    checked={!form.has_grain && form.allow_turn !== false}
+                    disabled={Boolean(form.has_grain)}
+                    onChange={(next) => set("allow_turn", next)}
+                    labelOn="Yes"
+                    labelOff="No"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    {form.has_grain
+                      ? "Grain is on, so parts stay as entered."
+                      : "Yes lets the optimizer turn a part to fit the sheet. No keeps the length and width you enter. A hand turn on the sheet is kept either way."}
+                  </p>
+                </div>
+              </>
+            ) : null}
             <div className="space-y-1.5 sm:col-span-2">
               <Label>Thickness (mm)</Label>
               <Input

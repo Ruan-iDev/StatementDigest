@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, FileText, FolderOpen, Plus, Printer, Receipt } from "lucide-react";
+import { ArrowLeft, Calculator, FileText, FolderOpen, Plus, Printer, Receipt } from "lucide-react";
 import { cn, formatDate, formatMoney } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -12,11 +12,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
+import { captureElementToPages, pagesToPdf } from "@/modules/practice/lib/capture-pages";
 import { practiceApi } from "@/modules/practice/lib/api";
 import { tradingAsLine } from "@/modules/practice/pages/client-picker";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
 import { InvoiceBatchBar, InvoiceCheck } from "@/modules/practice/pages/invoice-batch";
+import { InvoicePayBadge } from "@/modules/practice/pages/invoice-pay-badge";
 import { ProjectFileGrid } from "@/modules/practice/pages/project-file-grid";
+import { ClientStatement } from "@/modules/practice/pages/client-statement";
+import { RawCostCalculator } from "@/modules/practice/pages/raw-cost-calculator";
 import { PartyFormModal } from "@/modules/practice/pages/party-form";
 import {
   clientFileHref,
@@ -27,6 +31,7 @@ import {
   type ClientFileTab,
   type PartyWrite,
   type PracticeDocument,
+  type PracticeIssuer,
   type PracticeParty,
   type PracticeProject,
 } from "@/modules/practice/lib/types";
@@ -51,6 +56,7 @@ export function PracticeClientFilePage() {
   const [projects, setProjects] = useState<PracticeProject[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [statementOpen, setStatementOpen] = useState(false);
   const [duplicatingId, setDuplicatingId] = useState<number | null>(null);
   const [printingId, setPrintingId] = useState<number | null>(null);
   const [printingBatch, setPrintingBatch] = useState(false);
@@ -58,14 +64,23 @@ export function PracticeClientFilePage() {
   const [preview, setPreview] = useState<{
     title: string;
     pages: PreviewPage[];
+    pdfBlob?: Blob;
     documentId?: number;
     documentIds?: number[];
   } | null>(null);
+  const [issuer, setIssuer] = useState<PracticeIssuer | null>(null);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [printingRaw, setPrintingRaw] = useState(false);
+  const rawPaperRef = useRef<HTMLDivElement>(null);
   const [payRow, setPayRow] = useState<PracticeDocument | null>(null);
   const [payAmount, setPayAmount] = useState("");
   const [payDate, setPayDate] = useState(todayIso);
   const [payMethod, setPayMethod] = useState("eft");
   const [payNote, setPayNote] = useState("");
+  const [creditRow, setCreditRow] = useState<PracticeDocument | null>(null);
+  const [creditDraft, setCreditDraft] = useState("");
+  const [creditError, setCreditError] = useState<string | null>(null);
+  const [crediting, setCrediting] = useState(false);
   const [paying, setPaying] = useState(false);
 
   const validId = Number.isFinite(id) && id > 0;
@@ -108,6 +123,16 @@ export function PracticeClientFilePage() {
         "bg-[hsl(var(--neon-cyan)/0.14)] text-foreground shadow-[inset_0_-3px_0_hsl(var(--neon-cyan))]",
       iconOn: "text-[hsl(var(--neon-cyan))]",
       chipOn: "bg-[hsl(var(--neon-cyan)/0.22)] text-foreground",
+    },
+    {
+      id: "raw-cost",
+      label: "Raw cost",
+      count: projects.length,
+      icon: Calculator,
+      active:
+        "bg-[hsl(var(--neon-amber)/0.14)] text-foreground shadow-[inset_0_-3px_0_hsl(var(--neon-amber))]",
+      iconOn: "text-[hsl(var(--neon-amber))]",
+      chipOn: "bg-[hsl(var(--neon-amber)/0.22)] text-foreground",
     },
   ];
   const tab: ClientFileTab =
@@ -265,8 +290,90 @@ export function PracticeClientFilePage() {
     }
   }
 
+  function openCredit(row: PracticeDocument) {
+    setCreditError(null);
+    setCreditDraft("");
+    setCreditRow(row);
+  }
+
+  async function submitCredit() {
+    if (!creditRow) return;
+    const reason = creditDraft.trim();
+    if (!reason) {
+      setCreditError("Give a reason for this credit note.");
+      return;
+    }
+    setCrediting(true);
+    try {
+      setCreditError(null);
+      setError(null);
+      await practiceApi.documents.creditNote(creditRow.id, reason);
+      setCreditRow(null);
+      setCreditDraft("");
+      await load();
+    } catch (e: unknown) {
+      setCreditError(e instanceof Error ? e.message : "Could not credit this invoice");
+    } finally {
+      setCrediting(false);
+    }
+  }
+
   function setTab(next: ClientFileTab) {
     router.replace(clientFileHref(id, next));
+  }
+
+  const projectQuery = Number(search.get("project") || "");
+  const rawProject =
+    projects.find((row) => row.id === projectQuery) || (projects.length === 1 ? projects[0] : null);
+
+  function selectRawProject(projectId: number) {
+    const q = new URLSearchParams({ id: String(id), tab: "raw-cost", project: String(projectId) });
+    router.replace(`/practice/clients/file?${q.toString()}`);
+  }
+
+  useEffect(() => {
+    if (tab !== "raw-cost") return;
+    let cancel = false;
+    let created: string | null = null;
+    practiceApi.branding
+      .get()
+      .then(async (brand) => {
+        if (cancel) return;
+        setIssuer(brand?.profile_issuer ?? null);
+        if (!brand?.has_logo) return;
+        created = await practiceApi.branding.logoObjectUrl();
+        if (cancel) {
+          if (created) URL.revokeObjectURL(created);
+          return;
+        }
+        setLogoUrl((prev) => {
+          if (prev && prev !== created) URL.revokeObjectURL(prev);
+          return created;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancel = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [tab]);
+
+  async function printRawCost() {
+    const el = rawPaperRef.current;
+    if (!el || !rawProject) return;
+    setPrintingRaw(true);
+    try {
+      setError(null);
+      const title = `Raw cost · ${rawProject.name}`;
+      const pages = await captureElementToPages(el, "portrait");
+      if (pages.length === 0) throw new Error("Nothing to print on this view.");
+      const pdfBlob = await pagesToPdf(pages, title, "portrait");
+      setPreview({ title, pages, pdfBlob });
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not open print preview");
+    } finally {
+      setPrintingRaw(false);
+    }
   }
 
   async function saveDetails(body: PartyWrite) {
@@ -335,9 +442,14 @@ export function PracticeClientFilePage() {
                 .join(" · ") || "No contact details yet"}
             </p>
           </div>
-          <Button type="button" variant="outline" onClick={() => setEditOpen(true)}>
-            Edit details
-          </Button>
+          <div className="flex flex-wrap items-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setStatementOpen(true)}>
+              Statement
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setEditOpen(true)}>
+              Edit details
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -349,9 +461,10 @@ export function PracticeClientFilePage() {
         aria-label="Client file sections"
       >
         <colgroup>
-          <col style={{ width: "33.333%" }} />
-          <col style={{ width: "33.333%" }} />
-          <col style={{ width: "33.333%" }} />
+          <col style={{ width: "25%" }} />
+          <col style={{ width: "25%" }} />
+          <col style={{ width: "25%" }} />
+          <col style={{ width: "25%" }} />
         </colgroup>
         <tbody>
           <tr>
@@ -366,7 +479,7 @@ export function PracticeClientFilePage() {
                     aria-selected={active}
                     onClick={() => setTab(opt.id)}
                     className={cn(
-                      "flex w-full flex-row items-center justify-center gap-2 whitespace-nowrap px-3 py-3 text-sm font-semibold tracking-tight",
+                      "flex w-full flex-row flex-wrap items-center justify-center gap-2 px-3 py-3 text-center text-sm font-semibold tracking-tight",
                       active
                         ? opt.active
                         : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
@@ -521,14 +634,15 @@ export function PracticeClientFilePage() {
                         label={`Select ${row.number}`}
                       />
                       <span className="font-medium tabular-nums">{row.number}</span>
-                      <Badge variant={row.status === "paid" ? "danger" : "outline"}>
-                        {documentStatusLabel(row.status)}
-                      </Badge>
+                      <InvoicePayBadge row={row} />
                       {row.source_quote_number && (
                         <span className="text-xs text-muted-foreground">from {row.source_quote_number}</span>
                       )}
                     </div>
                     <div className="text-sm">{row.title}</div>
+                    {row.status === "void" && row.credit_reason && (
+                      <div className="text-xs text-muted-foreground">Credit note · {row.credit_reason}</div>
+                    )}
                     <div className="text-xs text-muted-foreground">
                       {[row.project_name, formatDate(row.issued_on), row.income_ledger_name]
                         .filter(Boolean)
@@ -552,6 +666,17 @@ export function PracticeClientFilePage() {
                       >
                         {duplicatingId === row.id ? "Copying…" : "Duplicate"}
                       </Button>
+                      {row.status !== "void" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={crediting}
+                          onClick={() => openCredit(row)}
+                        >
+                          Credit Note
+                        </Button>
+                      )}
                       {row.status !== "void" && (row.status !== "paid" || invoiceBalanceOf(row) > 0.004) && (
                         <Button
                           type="button"
@@ -597,6 +722,57 @@ export function PracticeClientFilePage() {
         </section>
       )}
 
+      {tab === "raw-cost" && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-2">
+              {projects.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No projects linked to this client yet.</p>
+              ) : (
+                projects.map((row) => {
+                  const selected = rawProject?.id === row.id;
+                  return (
+                    <button
+                      key={row.id}
+                      type="button"
+                      aria-pressed={selected}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-sm",
+                        selected
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border text-foreground hover:bg-muted/60"
+                      )}
+                      onClick={() => selectRawProject(row.id)}
+                    >
+                      {row.reference ? `${row.reference} · ${row.name}` : row.name}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <Button type="button" variant="outline" onClick={() => void printRawCost()} disabled={!rawProject || printingRaw}>
+              <Printer className="mr-1 h-4 w-4" />
+              {printingRaw ? "Opening…" : "Print"}
+            </Button>
+          </div>
+          {projects.length > 1 && !rawProject ? (
+            <p className="text-sm text-muted-foreground">Choose a project to open its raw cost calculator.</p>
+          ) : null}
+          {rawProject ? (
+            <RawCostCalculator
+              projectId={rawProject.id}
+              projectName={rawProject.name}
+              projectReference={rawProject.reference}
+              clientName={client.name}
+              currency="ZAR"
+              paperRef={rawPaperRef}
+              logoUrl={logoUrl}
+              issuer={issuer}
+            />
+          ) : null}
+        </section>
+      )}
+
       <PartyFormModal
         open={editOpen}
         kind="client"
@@ -610,6 +786,7 @@ export function PracticeClientFilePage() {
         pages={preview?.pages || []}
         documentId={preview?.documentId}
         documentIds={preview?.documentIds}
+        pdfBlob={preview?.pdfBlob}
         onClose={() => setPreview(null)}
       />
       <Modal
@@ -677,6 +854,57 @@ export function PracticeClientFilePage() {
             </Button>
           </div>
         </div>
+      </Modal>
+      {statementOpen && (
+        <ClientStatement
+          clientId={client.id}
+          clientName={client.name}
+          onClose={() => setStatementOpen(false)}
+        />
+      )}
+      <Modal
+        open={Boolean(creditRow)}
+        onClose={() => {
+          if (crediting) return;
+          setCreditRow(null);
+        }}
+        title="Credit Note"
+        description={
+          creditRow
+            ? `This cancels ${creditRow.number}. It stays in the invoice list as Cancelled and is left out of totals. Give a reason, then submit.`
+            : "This cancels the invoice. It stays in the invoice list as Cancelled and is left out of totals. Give a reason, then submit."
+        }
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitCredit();
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="client-credit-reason">Reason</Label>
+            <textarea
+              id="client-credit-reason"
+              value={creditDraft}
+              onChange={(e) => setCreditDraft(e.target.value)}
+              rows={4}
+              maxLength={500}
+              required
+              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              placeholder="Why is this invoice being cancelled?"
+            />
+          </div>
+          {creditError && <p className="text-sm text-destructive">{creditError}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCreditRow(null)} disabled={crediting}>
+              Close
+            </Button>
+            <Button type="submit" disabled={crediting || creditDraft.trim().length === 0}>
+              {crediting ? "Submitting…" : "Submit"}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

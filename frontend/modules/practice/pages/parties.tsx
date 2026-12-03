@@ -18,7 +18,7 @@ import {
   type PracticeParty,
 } from "@/modules/practice/lib/types";
 import { PartyFormModal, type PartyLogoChange } from "@/modules/practice/pages/party-form";
-import { openPdfPreview } from "@/modules/practice/lib/pdf-preview";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 
 function SupplierLogo({ id, hasLogo, name }: { id: number; hasLogo: boolean; name: string }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -81,6 +81,7 @@ export function PracticePartiesPage({
   hideCommerce = false,
 }: Props) {
   const router = useRouter();
+  const { openPdf } = usePdfPreview();
   const isClient = kind === "client";
   const title = isClient ? "Clients" : "Suppliers";
   const noun = isClient ? "client" : "supplier";
@@ -139,7 +140,7 @@ export function PracticePartiesPage({
     try {
       setError(null);
       const blob = await practiceApi.parties.statementPdf(row.id);
-      openPdfPreview(blob, `Supplier statement · ${row.name}`);
+      await openPdf(blob, `Supplier statement · ${row.name}`);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not open statement");
     }

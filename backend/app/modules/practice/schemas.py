@@ -114,12 +114,32 @@ class ProjectUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=240)
     reference: Optional[str] = None
     client_id: Optional[int] = None
+    group_id: Optional[int] = None
     status: Optional[str] = None
     started_on: Optional[date] = None
     due_on: Optional[date] = None
     summary: Optional[str] = None
     checklist: Optional[list[ProjectChecklistItem]] = None
     is_archived: Optional[bool] = None
+
+
+class ProjectMerge(BaseModel):
+    keep_id: int
+    merge_ids: list[int] = Field(min_length=1)
+
+
+class ProjectGroupCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class ProjectGroupUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class ProjectGroupOut(ORMModel):
+    id: int
+    name: str
+    created_at: datetime
 
 
 class EntryCreate(BaseModel):
@@ -156,6 +176,7 @@ class EntryOut(ORMModel):
     document_ids: Optional[list[int]] = None
     ledger_id: Optional[int] = None
     expense_id: Optional[int] = None
+    paired_expense_id: Optional[int] = None
     wage_id: Optional[int] = None
     travel_id: Optional[int] = None
     occurred_on: Optional[date] = None
@@ -164,10 +185,23 @@ class EntryOut(ORMModel):
     created_at: datetime
 
 
+class ProjectSummaryOut(BaseModel):
+    """List row. The open project loads the paper trail."""
+
+    id: int
+    name: str
+    reference: Optional[str] = None
+    client_name: Optional[str] = None
+    status: str
+    is_archived: bool
+    updated_at: datetime
+
+
 class ProjectOut(ORMModel):
     id: int
     client_id: Optional[int] = None
     client_name: Optional[str] = None
+    group_id: Optional[int] = None
     name: str
     reference: Optional[str] = None
     status: str
@@ -251,6 +285,8 @@ class WorkflowReportLine(BaseModel):
     document_id: Optional[int] = None
     status: Optional[str] = None
     amount: Decimal
+    amount_paid: Decimal = Decimal("0")
+    balance: Decimal = Decimal("0")
 
 
 class WorkflowLedgerLine(BaseModel):
@@ -335,6 +371,48 @@ class WorkflowMonthPLOut(BaseModel):
     net_result: Decimal = Decimal("0.00")
 
 
+class WorkflowSupplierRow(BaseModel):
+    supplier_id: Optional[int] = None
+    supplier_name: str
+    blank: bool = False
+    amounts: list[Decimal] = Field(default_factory=list)
+    total: Decimal = Decimal("0.00")
+
+
+class WorkflowSupplierSpendOut(BaseModel):
+    """Expenses for one financial year, suppliers as rows and the profit-and-loss months as columns."""
+
+    months: list[WorkflowMonthCol] = Field(default_factory=list)
+    rows: list[WorkflowSupplierRow] = Field(default_factory=list)
+    month_totals: list[Decimal] = Field(default_factory=list)
+    total: Decimal = Decimal("0.00")
+
+
+class WorkflowPlDetailLine(BaseModel):
+    """One capture that was added into a profit and loss ledger cell."""
+
+    kind: str
+    id: int
+    occurred_on: Optional[date] = None
+    number: Optional[str] = None
+    title: str
+    project_id: Optional[int] = None
+    project_name: Optional[str] = None
+    document_id: Optional[int] = None
+    amount: Decimal
+
+
+class WorkflowPlDetailOut(BaseModel):
+    ledger_id: Optional[int] = None
+    ledger_name: str
+    ledger_type: str
+    month: str
+    month_label: str
+    currency: str
+    amount: Decimal = Decimal("0.00")
+    lines: list[WorkflowPlDetailLine] = Field(default_factory=list)
+
+
 class WorkflowReportOut(BaseModel):
     currency: str
     fy_start_month: int
@@ -356,18 +434,21 @@ class WorkflowReportOut(BaseModel):
     pl: WorkflowPLOut = Field(default_factory=WorkflowPLOut)
     month_pl: WorkflowMonthPLOut = Field(default_factory=WorkflowMonthPLOut)
     project_pl: WorkflowProjectPLOut = Field(default_factory=WorkflowProjectPLOut)
+    supplier_spend: WorkflowSupplierSpendOut = Field(default_factory=WorkflowSupplierSpendOut)
 
 
 class FeatureFlagsOut(BaseModel):
     ledger_flow_enabled: bool
     work_flow_enabled: bool
     cabinet_flow_enabled: bool
+    stone_flow_enabled: bool
 
 
 class FeatureFlagsUpdate(BaseModel):
     ledger_flow_enabled: Optional[bool] = None
     work_flow_enabled: Optional[bool] = None
     cabinet_flow_enabled: Optional[bool] = None
+    stone_flow_enabled: Optional[bool] = None
 
 
 class DocumentLineIn(BaseModel):
@@ -451,8 +532,34 @@ class InvoicePaymentReceived(BaseModel):
     note: Optional[str] = None
 
 
+class CreditNoteIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class DocumentReceiptOut(BaseModel):
+    occurred_on: Optional[date] = None
+    amount: Decimal
+
+
 class DocumentBatchIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=50)
+
+
+class DocumentSummaryOut(BaseModel):
+    """List row. The open document loads lines and the rest."""
+
+    id: int
+    kind: str
+    number: str
+    title: str
+    amount: Decimal
+    amount_paid: Decimal = Decimal("0")
+    balance: Decimal = Decimal("0")
+    status: str
+    party_name: Optional[str] = None
+    issued_on: Optional[date] = None
+    is_archived: bool
+    updated_at: datetime
 
 
 class DocumentOut(ORMModel):
@@ -463,6 +570,7 @@ class DocumentOut(ORMModel):
     amount: Decimal
     amount_paid: Decimal = Decimal("0")
     balance: Decimal = Decimal("0")
+    receipts: list[DocumentReceiptOut] = Field(default_factory=list)
     issued_on: Optional[date] = None
     due_on: Optional[date] = None
     party_id: Optional[int] = None
@@ -474,6 +582,7 @@ class DocumentOut(ORMModel):
     source_quote_id: Optional[int] = None
     source_quote_number: Optional[str] = None
     status: str
+    credit_reason: Optional[str] = None
     notes: Optional[str] = None
     notes_json: Optional[list] = None
     vat_enabled: bool = False
@@ -589,6 +698,21 @@ class BrandingOut(BaseModel):
     vat_rate: Decimal = Decimal("15")
     quotes: TemplateOut
     invoices: TemplateOut
+
+
+class ExpenseSplitCreate(BaseModel):
+    """One paper-trail charge booked as a company share and a staff refund share."""
+
+    project_id: int
+    description: str = Field(min_length=1, max_length=220)
+    incurred_on: Optional[date] = None
+    supplier_id: Optional[int] = None
+    vendor_name: Optional[str] = None
+    company_amount: Decimal
+    company_ledger_id: int
+    staff_amount: Decimal
+    staff_ledger_id: int
+    staff_id: int
 
 
 class ExpenseCreate(BaseModel):
@@ -707,6 +831,8 @@ class ProductCreate(BaseModel):
     max_width_mm: Optional[Decimal] = None
     thickness_mm: Optional[Decimal] = None
     cut_and_edge: bool = False
+    has_grain: bool = False
+    allow_turn: bool = True
     price_basis: Optional[str] = None
     linked_labour: Optional[list[ProductLabourLink]] = None
     cost_price: Decimal = Decimal("0")
@@ -726,6 +852,8 @@ class ProductUpdate(BaseModel):
     max_width_mm: Optional[Decimal] = None
     thickness_mm: Optional[Decimal] = None
     cut_and_edge: Optional[bool] = None
+    has_grain: Optional[bool] = None
+    allow_turn: Optional[bool] = None
     price_basis: Optional[str] = None
     linked_labour: Optional[list[ProductLabourLink]] = None
     cost_price: Optional[Decimal] = None
@@ -747,6 +875,9 @@ class ProductOut(ORMModel):
     max_width_mm: Optional[Decimal] = None
     thickness_mm: Optional[Decimal] = None
     cut_and_edge: bool = False
+    has_grain: bool = False
+    allow_turn: bool = True
+    has_image: bool = False
     price_basis: Optional[str] = None
     linked_labour: list[ProductLabourLink] = Field(default_factory=list)
     cost_price: Decimal
@@ -839,12 +970,21 @@ class StaffLoanCreate(BaseModel):
     amount: Decimal
     occurred_on: Optional[date] = None
     notes: Optional[str] = Field(default=None, max_length=500)
+    direction: str = "out"
+
+
+class StaffLoanUpdate(BaseModel):
+    amount: Decimal
+    occurred_on: Optional[date] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+    direction: str = "out"
 
 
 class StaffLoanOut(ORMModel):
     id: int
     staff_id: int
     amount: Decimal
+    direction: str = "out"
     occurred_on: Optional[date] = None
     notes: Optional[str] = None
     created_at: datetime
@@ -860,6 +1000,29 @@ class StaffWageHistoryOut(ORMModel):
     kind: str
     effective_on: date
     created_at: datetime
+
+
+class StaffHrNoteCreate(BaseModel):
+    category: str
+    body: str = Field(min_length=1, max_length=8000)
+    occurred_on: Optional[date] = None
+
+
+class StaffHrNoteUpdate(BaseModel):
+    category: str
+    body: str = Field(min_length=1, max_length=8000)
+    occurred_on: Optional[date] = None
+
+
+class StaffHrNoteOut(ORMModel):
+    id: int
+    staff_id: int
+    staff_name: Optional[str] = None
+    category: str
+    body: str
+    occurred_on: Optional[date] = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class WageDeductionIn(BaseModel):
@@ -965,6 +1128,57 @@ class SupplierStatementOut(BaseModel):
     totals: SupplierSpendTotals
 
 
+class ClientStatementAllocation(BaseModel):
+    invoice_id: int
+    invoice_number: str
+    amount: Decimal
+
+
+class ClientStatementInvoice(BaseModel):
+    id: int
+    number: str
+    title: str
+    issued_on: Optional[date] = None
+    project_id: Optional[int] = None
+    project_name: Optional[str] = None
+    status: str
+    cancelled: bool = False
+    marked_paid: bool = False
+    amount: Decimal
+    amount_paid: Decimal
+    balance: Decimal
+
+
+class ClientStatementPayment(BaseModel):
+    id: int
+    occurred_on: Optional[date] = None
+    title: str
+    note: Optional[str] = None
+    project_id: Optional[int] = None
+    project_name: Optional[str] = None
+    amount: Decimal
+    allocations: list[ClientStatementAllocation] = Field(default_factory=list)
+    elsewhere: Decimal = Decimal("0")
+
+
+class ClientStatementTotals(BaseModel):
+    invoiced: Decimal = Decimal("0")
+    paid: Decimal = Decimal("0")
+    balance: Decimal = Decimal("0")
+    invoice_count: int = 0
+    payment_count: int = 0
+
+
+class ClientStatementOut(BaseModel):
+    client_id: int
+    client_name: str
+    opened_on: Optional[date] = None
+    closed_on: Optional[date] = None
+    invoices: list[ClientStatementInvoice] = Field(default_factory=list)
+    payments: list[ClientStatementPayment] = Field(default_factory=list)
+    totals: ClientStatementTotals
+
+
 class StatementTotals(BaseModel):
     quotes: Decimal
     invoices: Decimal
@@ -1042,6 +1256,92 @@ class CostingGroupOut(BaseModel):
     profit: Decimal
 
 
+class BudgetLineIn(BaseModel):
+    description: str = Field(default="", max_length=240)
+    quantity: Decimal = Decimal("1")
+    value: Decimal = Decimal("0")
+    group_label: Optional[str] = Field(default=None, max_length=80)
+    is_heading: bool = False
+    # cost or income. Income is the plan on the left of Budget vs Actual.
+    section: str = "cost"
+
+
+class BudgetLineOut(BaseModel):
+    id: int
+    sort_order: int
+    description: str
+    quantity: Decimal
+    value: Decimal
+    line_total: Decimal
+    group_label: Optional[str] = None
+    is_heading: bool = False
+    section: str = "cost"
+
+
+class BudgetReplace(BaseModel):
+    lines: list[BudgetLineIn] = Field(default_factory=list)
+    # quotes follows the paper-trail quotes. manual uses quoted_amount. lines uses income lines.
+    income_source: str = "quotes"
+    quoted_amount: Optional[Decimal] = None
+
+
+class BudgetOut(BaseModel):
+    project_id: int
+    lines: list[BudgetLineOut] = Field(default_factory=list)
+    projected_cost: Decimal
+    projected_income: Decimal = Decimal("0")
+    income_source: str = "quotes"
+    quoted_amount: Optional[Decimal] = None
+
+
+class RawCostLineIn(BaseModel):
+    description: str = Field(default="", max_length=240)
+    supplier_cost: Decimal = Decimal("0")
+    quantity: Decimal = Decimal("1")
+    markup_percent: Decimal = Decimal("0")
+    group_label: Optional[str] = Field(default=None, max_length=80)
+    is_heading: bool = False
+    # materials: bill of materials. share: a percent of the materials cost.
+    section: str = Field(default="materials", max_length=16)
+
+
+class RawCostLineOut(BaseModel):
+    id: int
+    sort_order: int
+    description: str
+    supplier_cost: Decimal
+    quantity: Decimal
+    markup_percent: Decimal
+    total_cost: Decimal
+    line_total: Decimal
+    profit: Decimal
+    group_label: Optional[str] = None
+    is_heading: bool = False
+    section: str = "materials"
+
+
+class RawCostHeadingOut(BaseModel):
+    name: str
+    total_cost: Decimal
+    line_total: Decimal
+    profit: Decimal
+
+
+class RawCostReplace(BaseModel):
+    lines: list[RawCostLineIn] = Field(default_factory=list)
+
+
+class RawCostOut(BaseModel):
+    project_id: int
+    lines: list[RawCostLineOut] = Field(default_factory=list)
+    headings: list[RawCostHeadingOut] = Field(default_factory=list)
+    # Sum of the bill of materials total cost. Share lines take a percent of this.
+    materials_cost: Decimal = Decimal("0")
+    total_cost: Decimal
+    line_total: Decimal
+    profit: Decimal
+
+
 class CostingSheetOut(ORMModel):
     id: int
     project_id: int
@@ -1060,3 +1360,54 @@ class CostingSheetOut(ORMModel):
     created_at: datetime
     updated_at: datetime
     company_name: Optional[str] = None
+
+
+class AdminFolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    parent_id: Optional[int] = None
+
+
+class AdminFolderUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    parent_id: Optional[int] = None
+
+
+class AdminFolderOut(ORMModel):
+    id: int
+    parent_id: Optional[int] = None
+    name: str
+    path: str = ""
+
+
+class AdminCrumb(BaseModel):
+    id: int
+    name: str
+
+
+class AdminDocumentUpdate(BaseModel):
+    label: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    folder_id: Optional[int] = None
+
+
+class AdminDocumentOut(ORMModel):
+    id: int
+    folder_id: Optional[int] = None
+    label: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    path: str = ""
+    created_at: datetime
+
+
+class AdminCabinetOut(BaseModel):
+    folder_id: Optional[int] = None
+    breadcrumbs: list[AdminCrumb] = Field(default_factory=list)
+    folders: list[AdminFolderOut] = Field(default_factory=list)
+    documents: list[AdminDocumentOut] = Field(default_factory=list)
+    tree: list[AdminFolderOut] = Field(default_factory=list)
+
+
+class AdminSearchOut(BaseModel):
+    folders: list[AdminFolderOut] = Field(default_factory=list)
+    documents: list[AdminDocumentOut] = Field(default_factory=list)

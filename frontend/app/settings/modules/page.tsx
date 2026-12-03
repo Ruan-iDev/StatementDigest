@@ -6,14 +6,15 @@ import { ArrowLeft } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
 import { useModuleFlags } from "@/modules/practice/flags-provider";
-import { CABINET_FLOW, LEDGER_FLOW, WORK_FLOW } from "@/modules/registry";
+import { CABINET_FLOW, LEDGER_FLOW, STONE_FLOW, WORK_FLOW } from "@/modules/registry";
 import type { PracticeFlags } from "@/modules/practice/lib/types";
 import type { AppModule } from "@/modules/registry";
 
 const ROWS: { key: keyof PracticeFlags; mod: AppModule }[] = [
-  { key: "ledger_flow_enabled", mod: LEDGER_FLOW },
   { key: "work_flow_enabled", mod: WORK_FLOW },
+  { key: "ledger_flow_enabled", mod: LEDGER_FLOW },
   { key: "cabinet_flow_enabled", mod: CABINET_FLOW },
+  { key: "stone_flow_enabled", mod: STONE_FLOW },
 ];
 
 export default function ModulesSettingsPage() {

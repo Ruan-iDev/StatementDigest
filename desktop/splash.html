@@ -99,8 +99,8 @@
         opacity: 1;
       }
       .quote-wrap {
-        margin-top: 2.25rem;
-        min-height: 3.5rem;
+        margin-top: 1.4rem;
+        min-height: 2.6rem;
         max-width: 28rem;
         padding: 0 1rem;
       }
@@ -116,21 +116,65 @@
       .quote.visible {
         opacity: 1;
       }
-      .hint {
+      .setup {
         position: absolute;
-        bottom: 2rem;
-        left: 0;
-        right: 0;
-        text-align: center;
-        font-size: 0.7rem;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: rgba(244, 246, 250, 0.28);
-        opacity: 0;
-        transition: opacity 1s ease 1s;
+        left: 50%;
+        bottom: 1.35rem;
+        width: min(28rem, calc(100% - 3rem));
+        transform: translateX(-50%);
+        -webkit-app-region: no-drag;
       }
-      .hint.in {
-        opacity: 1;
+      .bar {
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(244, 246, 250, 0.12);
+        overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%;
+        width: 0;
+        border-radius: inherit;
+        background-image: linear-gradient(102deg, #b8f4ff 0%, #ffffff 42%, #ffc2ea 100%);
+        transition: width 0.45s ease;
+      }
+      .steps {
+        list-style: none;
+        margin-top: 0.7rem;
+      }
+      .steps li {
+        display: grid;
+        grid-template-columns: 1.4rem 1fr auto;
+        gap: 0.45rem;
+        align-items: baseline;
+        padding: 0.16rem 0;
+        font-size: 0.78rem;
+        line-height: 1.3;
+        color: rgba(244, 246, 250, 0.38);
+      }
+      .steps li.working {
+        color: rgba(244, 246, 250, 0.92);
+      }
+      .steps li.success {
+        color: rgba(184, 244, 255, 0.88);
+      }
+      .steps li.failed {
+        color: #ffb4b4;
+      }
+      .steps .num {
+        font-variant-numeric: tabular-nums;
+      }
+      .steps .status {
+        font-size: 0.68rem;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      @media (max-height: 760px) {
+        .word {
+          font-size: 5.4rem;
+        }
+        .quote-wrap {
+          margin-top: 0.8rem;
+        }
       }
       .close {
         position: absolute;
@@ -178,7 +222,10 @@
           <p id="quote" class="quote"></p>
         </div>
       </div>
-      <p id="hint" class="hint">Starting your private workspace…</p>
+      <section class="setup" aria-label="Setup progress">
+        <div class="bar" aria-hidden="true"><div id="barFill" class="bar-fill"></div></div>
+        <ol id="steps" class="steps" aria-live="polite"></ol>
+      </section>
     </div>
     <script>
       const QUOTES = [
@@ -202,8 +249,49 @@
       const mark = document.getElementById("mark");
       const welcome = document.getElementById("welcome");
       const quoteEl = document.getElementById("quote");
-      const hint = document.getElementById("hint");
       const closeBtn = document.getElementById("closeBtn");
+      const stepsEl = document.getElementById("steps");
+      const barFill = document.getElementById("barFill");
+
+      const FALLBACK_STEPS = [
+        { step: 1, id: "computer", label: "Checking this computer", state: "working" },
+        { step: 2, id: "folder", label: "Preparing your books folder", state: "pending" },
+        { step: 3, id: "service", label: "Starting Flow", state: "pending" },
+        { step: 4, id: "database", label: "Creating the database", state: "pending" },
+        { step: 5, id: "open", label: "Opening Flow", state: "pending" },
+      ];
+
+      function statusWord(state) {
+        if (state === "success") return "Success";
+        if (state === "working") return "Working…";
+        if (state === "failed") return "Failed";
+        return "";
+      }
+
+      function renderSteps(steps) {
+        const list = Array.isArray(steps) && steps.length ? steps : FALLBACK_STEPS;
+        stepsEl.replaceChildren();
+        list.forEach((item) => {
+          const row = document.createElement("li");
+          row.className = item.state || "pending";
+          const num = document.createElement("span");
+          num.className = "num";
+          num.textContent = String(item.step);
+          const label = document.createElement("span");
+          label.textContent = item.label;
+          const status = document.createElement("span");
+          status.className = "status";
+          status.textContent = statusWord(item.state);
+          row.append(num, label, status);
+          stepsEl.appendChild(row);
+        });
+        const total = list.length || 1;
+        const done = list.filter((item) => item.state === "success").length;
+        const working = list.some((item) => item.state === "working") ? 0.72 : 0;
+        const failed = list.some((item) => item.state === "failed");
+        const pct = Math.max(4, Math.min(100, ((done + (failed ? 0 : working)) / total) * 100));
+        barFill.style.width = pct + "%";
+      }
 
       let current = "";
 
@@ -231,9 +319,17 @@
       requestAnimationFrame(() => {
         mark.classList.add("in");
         welcome.classList.add("in");
-        hint.classList.add("in");
         showQuote();
       });
+
+      renderSteps(FALLBACK_STEPS);
+      const desktop = window.ledgerflowDesktop;
+      if (desktop && desktop.getBootProgress) {
+        desktop.getBootProgress().then(renderSteps).catch(() => {});
+      }
+      if (desktop && desktop.onBootProgress) {
+        desktop.onBootProgress(renderSteps);
+      }
 
       window.setInterval(showQuote, 6500);
 

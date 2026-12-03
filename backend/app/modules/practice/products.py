@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.config import DATA_DIR, ensure_data_dirs
 from app.database import get_db
 from app.deps import get_active_profile_id
 from app.modules.practice.flags import get_or_create_settings
@@ -38,6 +42,18 @@ DEFAULT_PRICE_BASIS = {
     "linear_meter": "meter",
 }
 SHEET_HOSTS = ("timber", "square_meter", "quantitative")
+PICTURE_FAMILIES = ("timber", "square_meter")
+# Timber and square meter choose grain and turning. Pictures use the same families.
+ORIENT_FAMILIES = ("timber", "square_meter")
+
+
+def _orientation(family: str, has_grain: bool, allow_turn: bool) -> tuple[bool, bool]:
+    if family not in ORIENT_FAMILIES:
+        return False, True
+    grain = bool(has_grain)
+    return grain, False if grain else bool(allow_turn)
+_ALLOWED_PICTURE = {".png", ".jpg", ".jpeg", ".webp"}
+_MAX_PICTURE = 8 * 1024 * 1024
 
 
 def _price_basis(family: str, value: str | None) -> str | None:
@@ -225,7 +241,27 @@ def _product_out(row: PracticeProduct) -> ProductOut:
     data = ProductOut.model_validate(row)
     data.uses_default_markup = row.markup_percent is None
     data.linked_labour = _public_links(row.linked_labour)
+    data.has_image = bool(row.image_path)
     return data
+
+
+def _picture_file(rel: str | None) -> Path | None:
+    if not rel:
+        return None
+    path = Path(rel)
+    if not path.is_absolute():
+        path = DATA_DIR / rel
+    return path if path.is_file() else None
+
+
+def _clear_picture(row: PracticeProduct) -> None:
+    old = _picture_file(row.image_path)
+    if old and old.is_file():
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    row.image_path = None
 
 
 def _get_item(db: Session, profile_id: int, item_id: int) -> PracticeProduct:
@@ -308,6 +344,7 @@ def create_product(
         retail = _retail_from(cost, markup)
     elif markup is None and default is not None and cost > 0:
         retail = _retail_from(cost, default)
+    grain, turn = _orientation(family, body.has_grain, body.allow_turn)
     row = PracticeProduct(
         user_profile_id=profile_id,
         name=body.name.strip(),
@@ -321,6 +358,8 @@ def create_product(
         max_width_mm=_mm(body.max_width_mm),
         thickness_mm=_mm(body.thickness_mm),
         cut_and_edge=bool(body.cut_and_edge),
+        has_grain=grain,
+        allow_turn=turn,
         price_basis=_price_basis(family, body.price_basis),
         linked_labour=_clean_links(db, profile_id, family, body.linked_labour),
         cost_price=cost,
@@ -430,6 +469,12 @@ def update_product(
         row.thickness_mm = _mm(data["thickness_mm"])
     if "cut_and_edge" in data and data["cut_and_edge"] is not None:
         row.cut_and_edge = bool(data["cut_and_edge"])
+    if "has_grain" in data or "allow_turn" in data or "family" in data:
+        grain_in = data["has_grain"] if data.get("has_grain") is not None else row.has_grain
+        turn_in = data["allow_turn"] if data.get("allow_turn") is not None else row.allow_turn
+        row.has_grain, row.allow_turn = _orientation(row.family, bool(grain_in), bool(turn_in))
+    if row.family not in PICTURE_FAMILIES and row.image_path:
+        _clear_picture(row)
     if "price_basis" in data or "family" in data:
         row.price_basis = _price_basis(row.family, data.get("price_basis", row.price_basis))
     if "linked_labour" in data or "family" in data:
@@ -460,6 +505,71 @@ def update_product(
             row.retail_price = _retail_from(_money(row.cost_price), default)
     if "is_archived" in data and data["is_archived"] is not None:
         row.is_archived = bool(data["is_archived"])
+    db.commit()
+    db.refresh(row)
+    return _product_out(row)
+
+
+@router.get("/products/{item_id}/image")
+def get_product_image(
+    item_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _get_item(db, profile_id, item_id)
+    path = _picture_file(row.image_path)
+    if not path:
+        raise HTTPException(404, "No picture yet")
+    media = "image/jpeg"
+    suffix = path.suffix.lower()
+    if suffix == ".png":
+        media = "image/png"
+    elif suffix == ".webp":
+        media = "image/webp"
+    return FileResponse(path, media_type=media, filename=path.name)
+
+
+@router.post("/products/{item_id}/image", response_model=ProductOut)
+async def upload_product_image(
+    item_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _get_item(db, profile_id, item_id)
+    if row.family not in PICTURE_FAMILIES:
+        raise HTTPException(400, "A picture can be added to a Timber or Square Meter product")
+    filename = file.filename or "board.jpg"
+    ext = Path(filename).suffix.lower()
+    if ext not in _ALLOWED_PICTURE:
+        raise HTTPException(400, "Picture must be PNG, JPG, or WEBP")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Empty file")
+    if len(raw) > _MAX_PICTURE:
+        raise HTTPException(400, "Picture must be 8 MB or smaller")
+    _clear_picture(row)
+    ensure_data_dirs()
+    rel = f"practice_product_images/{profile_id}_{row.id}_{datetime.utcnow().strftime('%H%M%S')}{ext}"
+    dest = DATA_DIR / rel
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(raw)
+    row.image_path = rel
+    row.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(row)
+    return _product_out(row)
+
+
+@router.delete("/products/{item_id}/image", response_model=ProductOut)
+def delete_product_image(
+    item_id: int,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _get_item(db, profile_id, item_id)
+    _clear_picture(row)
+    row.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(row)
     return _product_out(row)

@@ -121,8 +121,8 @@ export function CabinetClientFilePage() {
         <div>
           <h2 className="text-lg font-semibold">Jobs</h2>
           <p className="text-sm text-muted-foreground">
-            Current and previous jobs for this client. A job can be assigned to a project, and that
-            project folder then shows it.
+            Current and previous jobs for this client. Double-click a jobcard to open it. A job can
+            be assigned to a project, and that project folder then shows it.
           </p>
         </div>
         <Button type="button" disabled={busy} onClick={() => void newJobcard()}>
@@ -137,7 +137,16 @@ export function CabinetClientFilePage() {
       ) : (
         <div className="space-y-2">
           {jobs.map((job) => (
-            <Card key={job.id}>
+            <Card
+              key={job.id}
+              title="Double-click to open"
+              className="cursor-pointer transition-all hover:border-[hsl(var(--neon-cyan)/0.7)] hover:bg-[hsl(var(--neon-cyan)/0.08)] hover:shadow-[0_0_20px_hsl(var(--neon-cyan)/0.22)]"
+              onDoubleClick={(event) => {
+                const target = event.target as HTMLElement;
+                if (target.closest("button")) return;
+                router.push(`/cabinet/jobcard?id=${job.id}`);
+              }}
+            >
               <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3">
                 <div className="w-40 shrink-0 text-xs text-muted-foreground">
                   <div>Created {formatDate(job.created_at)}</div>

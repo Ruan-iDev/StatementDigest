@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, GripVertical, ImagePlus, Plus, Printer, Trash2 } from "lucide-react";
-import { cn, formatMoney } from "@/lib/utils";
+import { cn, formatDate, formatMoney } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,14 +15,16 @@ import { practiceApi } from "@/modules/practice/lib/api";
 import { ClientPicker, partyToCard, tradingAsLine } from "@/modules/practice/pages/client-picker";
 import { ProductItemField } from "@/modules/practice/pages/product-item-field";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
+import { InvoicePayBadge } from "@/modules/practice/pages/invoice-pay-badge";
 import {
   documentEditorHref,
   documentKindLabel,
   parseDocumentKind,
   RFQ_EXPANSION,
-  documentStatusLabel,
+  invoicePayLabel,
   safePracticeReturn,
   type AddressCard,
+  type DocumentReceipt,
   type BankSnapshot,
   type DocumentLine,
   type NoteBlock,
@@ -246,8 +248,13 @@ export function PracticeDocumentEditorPage() {
   const [disclaimer, setDisclaimer] = useState<string | null>(null);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [docStatus, setDocStatus] = useState<string>("draft");
+  const [creditReason, setCreditReason] = useState("");
+  const [creditOpen, setCreditOpen] = useState(false);
+  const [creditDraft, setCreditDraft] = useState("");
+  const [creditError, setCreditError] = useState<string | null>(null);
   const [amountPaid, setAmountPaid] = useState(0);
   const [balanceDue, setBalanceDue] = useState(0);
+  const [receipts, setReceipts] = useState<DocumentReceipt[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -266,6 +273,7 @@ export function PracticeDocumentEditorPage() {
     () => ledgers.filter((l) => l.type === "income" && !l.is_archived),
     [ledgers]
   );
+  const credited = kind === "invoice" && docStatus === "void";
   const subtotal = lines.reduce((s, l) => s + lineAmount(l), 0);
   const vatAmount = vatEnabled ? subtotal * (vatRate / 100) : 0;
   const totalIncl = vatEnabled ? subtotal + vatAmount : subtotal;
@@ -300,8 +308,10 @@ export function PracticeDocumentEditorPage() {
           setBank(doc.bank || null);
           setDisclaimer(doc.disclaimer || null);
           setDocStatus(doc.status || "draft");
+          setCreditReason(doc.credit_reason || "");
           setAmountPaid(Number(doc.amount_paid) || 0);
           setBalanceDue(Number(doc.balance) || 0);
+          setReceipts(doc.receipts || []);
           setLines(
             doc.lines?.length
               ? doc.lines.map((l) =>
@@ -576,6 +586,10 @@ export function PracticeDocumentEditorPage() {
   }
 
   async function save(opts?: { stay?: boolean }): Promise<number | null> {
+    if (credited) {
+      setError("This invoice is cancelled.");
+      return null;
+    }
     const cleaned = lines
       .map((l) => ({
         item: (l.item || "").trim(),
@@ -636,8 +650,10 @@ export function PracticeDocumentEditorPage() {
       setSavedId(doc.id);
       setNumber(doc.number);
       setDocStatus(doc.status || "draft");
+      setCreditReason(doc.credit_reason || "");
       setAmountPaid(Number(doc.amount_paid) || 0);
       setBalanceDue(Number(doc.balance) || 0);
+      setReceipts(doc.receipts || []);
       lastSaved.current = formFingerprint();
       if (!opts?.stay) {
         allowLeave.current = true;
@@ -678,7 +694,7 @@ export function PracticeDocumentEditorPage() {
 
   async function duplicateDocument() {
     if (kind !== "quote" && kind !== "invoice") return;
-    const sourceId = await save({ stay: true });
+    const sourceId = credited ? savedId || existingId : await save({ stay: true });
     if (!sourceId) return;
     setBusy(true);
     try {
@@ -696,8 +712,39 @@ export function PracticeDocumentEditorPage() {
     }
   }
 
+  async function submitCredit() {
+    const id = savedId || existingId;
+    const reason = creditDraft.trim();
+    if (!id) return;
+    if (!reason) {
+      setCreditError("Give a reason for this credit note.");
+      return;
+    }
+    if (lastSaved.current !== formFingerprint()) {
+      setCreditError("Save this invoice before you credit it.");
+      return;
+    }
+    setBusy(true);
+    try {
+      setCreditError(null);
+      setError(null);
+      const doc = await practiceApi.documents.creditNote(id, reason);
+      setDocStatus(doc.status || "void");
+      setCreditReason(doc.credit_reason || reason);
+      setAmountPaid(Number(doc.amount_paid) || 0);
+      setBalanceDue(Number(doc.balance) || 0);
+      setReceipts(doc.receipts || []);
+      setCreditDraft("");
+      setCreditOpen(false);
+    } catch (e: unknown) {
+      setCreditError(e instanceof Error ? e.message : "Could not credit this invoice");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function printPreview() {
-    const id = await save({ stay: true });
+    const id = credited ? savedId || existingId : await save({ stay: true });
     if (!id) return;
     setBusy(true);
     try {
@@ -726,6 +773,20 @@ export function PracticeDocumentEditorPage() {
           Back
         </Link>
         <div className="flex flex-wrap gap-2">
+          {kind === "invoice" && (savedId || existingId) && !credited && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setCreditError(null);
+                setCreditDraft("");
+                setCreditOpen(true);
+              }}
+              disabled={busy || !loaded}
+            >
+              Credit Note
+            </Button>
+          )}
           {(kind === "quote" || kind === "invoice") && (savedId || existingId) && (
             <Button
               type="button"
@@ -740,7 +801,7 @@ export function PracticeDocumentEditorPage() {
             <Printer className="mr-1 h-4 w-4" />
             Print
           </Button>
-          <Button type="button" onClick={() => void save()} disabled={busy || !loaded}>
+          <Button type="button" onClick={() => void save()} disabled={busy || !loaded || credited}>
             Save and close
           </Button>
         </div>
@@ -749,7 +810,13 @@ export function PracticeDocumentEditorPage() {
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       <Card className={`relative min-w-0 overflow-hidden section-panel border-2 ${isRfq ? "neon-violet" : "neon-lime"}`}>
-        {kind === "invoice" && docStatus === "paid" && (
+        {kind === "invoice" &&
+          invoicePayLabel({
+            status: docStatus,
+            amount: totalIncl,
+            amount_paid: amountPaid,
+            balance: balanceDue,
+          }).key === "paid" && (
           <div className="doc-paid-stamp" aria-hidden="true">
             <div className="doc-paid-stamp-mark">
               <strong>PAID</strong>
@@ -796,15 +863,28 @@ export function PracticeDocumentEditorPage() {
                   <p className="mt-1 text-sm tabular-nums text-muted-foreground">
                     {number || "Assigning number…"}
                   </p>
-                  {kind === "invoice" && docStatus === "paid" && (
-                    <p className="mt-2 text-xs font-semibold uppercase tracking-[0.18em] text-red-700 dark:text-red-400">
-                      {documentStatusLabel("paid")}
+                  {number.toLowerCase().startsWith("s-") && (
+                    <p className="mx-auto mt-1 max-w-xs text-[11px] text-muted-foreground">
+                      Temporary number until this PC syncs. It is then replaced with the next{" "}
+                      {label.toLowerCase()} number.
                     </p>
                   )}
-                  {kind === "invoice" && docStatus !== "paid" && amountPaid > 0.004 && balanceDue > 0.004 && (
-                    <p className="mt-2 text-xs font-semibold tabular-nums text-amber-700 dark:text-amber-300">
-                      {formatMoney(balanceDue)} due
-                    </p>
+                  {kind === "invoice" && (
+                    <div className="mt-2 flex flex-col items-center gap-1">
+                      <InvoicePayBadge
+                        row={{
+                          status: docStatus,
+                          amount: totalIncl,
+                          amount_paid: amountPaid,
+                          balance: balanceDue,
+                        }}
+                      />
+                      {credited && (
+                        <p className="max-w-xs text-xs text-muted-foreground">
+                          {creditReason ? `Credit note · ${creditReason}` : "Left out of totals."}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </td>
                 <td>
@@ -1011,7 +1091,7 @@ export function PracticeDocumentEditorPage() {
 
           {!isRfq && (
           <div className="flex justify-end">
-            <div className="min-w-[240px] space-y-1 text-right text-sm">
+            <div className="min-w-[320px] space-y-1 text-right text-sm">
               <div className="flex justify-between gap-6 text-muted-foreground">
                 <span>Subtotal</span>
                 <span className="tabular-nums">{formatMoney(subtotal, currency)}</span>
@@ -1024,6 +1104,26 @@ export function PracticeDocumentEditorPage() {
                 <span>Total</span>
                 <span className="tabular-nums">{formatMoney(totalIncl, currency)}</span>
               </div>
+              {kind === "invoice" &&
+                receipts.map((row, index) => (
+                  <div
+                    key={`${row.occurred_on || "payment"}-${index}`}
+                    className="flex justify-between gap-6 text-xs text-red-700 dark:text-red-400"
+                  >
+                    <span>
+                      Payment {index + 1}
+                      {row.occurred_on ? ` · ${formatDate(row.occurred_on)}` : ""}
+                      {" · Thank you"}
+                    </span>
+                    <span className="shrink-0 tabular-nums">{formatMoney(row.amount, currency)}</span>
+                  </div>
+                ))}
+              {kind === "invoice" && receipts.length > 0 && balanceDue > 0.004 && (
+                <div className="flex justify-between gap-6 text-sm font-semibold text-red-700 dark:text-red-400">
+                  <span>Balance due</span>
+                  <span className="tabular-nums">{formatMoney(balanceDue, currency)}</span>
+                </div>
+              )}
             </div>
           </div>
           )}
@@ -1153,11 +1253,51 @@ export function PracticeDocumentEditorPage() {
       </Card>
 
       <div className="flex justify-end pb-2">
-        <Button type="button" onClick={() => void save()} disabled={busy || !loaded}>
+        <Button type="button" onClick={() => void save()} disabled={busy || !loaded || credited}>
           Save and close
         </Button>
       </div>
 
+      <Modal
+        open={creditOpen}
+        onClose={() => {
+          if (busy) return;
+          setCreditOpen(false);
+        }}
+        title="Credit Note"
+        description="This cancels the invoice. It stays in the invoice list as Cancelled and is left out of totals. Give a reason, then submit."
+      >
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitCredit();
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="credit-reason">Reason</Label>
+            <textarea
+              id="credit-reason"
+              value={creditDraft}
+              onChange={(e) => setCreditDraft(e.target.value)}
+              rows={4}
+              maxLength={500}
+              required
+              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              placeholder="Why is this invoice being cancelled?"
+            />
+          </div>
+          {creditError && <p className="text-sm text-destructive">{creditError}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setCreditOpen(false)} disabled={busy}>
+              Close
+            </Button>
+            <Button type="submit" disabled={busy || creditDraft.trim().length === 0}>
+              {busy ? "Submitting…" : "Submit"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
       <Modal
         open={leaveOpen}
         onClose={() => {

@@ -12,6 +12,7 @@ import {
 import { currencySymbol } from "@/lib/currencies";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 
 function formatAmountNumber(value: string | number): string {
   const n = typeof value === "string" ? parseFloat(value) : value;
@@ -159,6 +160,7 @@ export function BudgetMatrixView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const { openPdf } = usePdfPreview();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -186,12 +188,13 @@ export function BudgetMatrixView() {
     setExporting(true);
     setError(null);
     try {
-      await api.reports.downloadPlPdf({
+      const blob = await api.reports.downloadPlPdf({
         report_type: "budget",
         period: "custom",
         date_from: report.date_from,
         date_to: report.date_to,
       });
+      await openPdf(blob, `Budget vs actual · ${report.label}`);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "PDF export failed");
     } finally {
@@ -257,7 +260,7 @@ export function BudgetMatrixView() {
               disabled={loading || exporting}
             >
               <FileDown className="h-3.5 w-3.5" />
-              {exporting ? "Exporting…" : "Export PDF"}
+              {exporting ? "Opening…" : "Export PDF"}
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 border-t border-[hsl(var(--neon-amber)/0.35)] bg-[hsl(var(--neon-amber)/0.08)] px-2.5 py-2 sm:px-3">

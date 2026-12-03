@@ -39,6 +39,7 @@ def get_or_create_settings(db: Session, profile_id: int) -> PracticeSettings:
         ledger_flow_enabled=True,
         work_flow_enabled=True,
         cabinet_flow_enabled=True,
+        stone_flow_enabled=True,
         vat_enabled=False,
         vat_rate=Decimal("15"),
         updated_at=datetime.utcnow(),

@@ -1,7 +1,80 @@
 # Flow release notes
 
 **Source of truth for version:** repo root `VERSION`  
-**Portable artifact:** `desktop/dist/Flow-<version>-Portable.exe`
+**Portable artifact:** `desktop/dist/Flow-<version>-Portable.exe`  
+**Setup installer:** `desktop/dist/Flow-Setup-<version>.exe`
+
+---
+
+## v2.1.9 — 2026-12-01
+
+**Theme:** Phone Work Flow, approved from the computer.
+
+**Phone**
+- Open Flow on a phone at `/m`. Sign in with the Flow username and password, name the phone, and wait
+- The computer shows “A new device wants to link to your database” and Approve or Decline. The database password stays on the computer
+- After approval the phone shows Quotes, Invoices, Projects, Clients, and Reports
+- The plus on Quotes, Invoices, or the Projects list adds that one record. It is hidden on the main menu and on a project paper trail
+- A project paper trail uses the same coloured labels as the computer, and Report lists that project’s PDFs
+- The first sign-in is the password. After that, a phone with a fingerprint or face sensor can offer biometrics. The password is not stored
+
+### Upgrade notes
+- Close the installed Flow app and the dev server. They share ports 3470 and 8470
+- Run `Flow-Setup-2.1.9.exe`. Books stay in `Documents\LedgerFlow\Data`
+- The phone and the computer must reach the same Flow API. A phone that is not on this PC still needs a public address for that API
+
+---
+
+## v2.1.6 — 2026-11-17
+
+**Theme:** Budget income lines for variance orders.
+
+**Work Flow · Budget vs actual**
+- The left side's quoted block is now Income
+- Add line creates a heading and its first line (description and a value)
+- Tab from the value, or New subline, adds the next line
+- Extra headings are for variance orders
+- Quotes, or a typed amount, open as a Quoted heading until that income plan is edited
+
+### Upgrade notes
+- Close `Flow-2.1.5-Portable.exe`, run `Flow-2.1.6-Portable.exe`
+- Dev: `npm run dev` (UI :3470 / API :8470). Close the dev server before opening the portable EXE — they share those ports
+- Data path unchanged: `Documents\LedgerFlow\Data`
+
+---
+
+## v2.1.5 — 2026-11-13
+
+**Theme:** Project files, budget headings, and the portable EXE.
+
+**Work Flow · Projects**
+- Group project files under a contractor company. Drag a file onto the group, or onto Not in a group to take it out
+- Merge two or more project folders into the one you keep. Notes, expenses, wages, travel, quotes, invoices, costing, budget, and cabinet jobcards move with them
+
+**Work Flow · Budget vs actual**
+- Add line creates a heading and its first subline (description, quantity, value)
+- Tab from the value moves to the next subline. On the last value it adds another. New subline does the same
+- The heading opens and closes. Print stays fully open
+- Projected cost is the sum of the sublines
+- Quoted income can follow the project's quotes or a typed amount
+
+**Work Flow · Paper trail**
+- A split expense stays one trail line. Company and staff shares are listed inside it
+- Confirming an expense can add the ledger or vendor and save the line in the same step
+
+**Work Flow · Project costing sheet**
+- Profit is a rand amount: income minus expenses, wages, and traveling
+
+**Work Flow · Staff**
+- A staff loan export is named `Staff Loan Recon: [staff name] - [export date]`
+
+**Work Flow · Project folders**
+- The Completed stamp sits on the inner right of the gold folder
+
+### Upgrade notes
+- Close `Flow-2.1.4-Portable.exe`, run `Flow-2.1.5-Portable.exe`
+- Dev: `npm run dev` (UI :3470 / API :8470)
+- Data path unchanged: `Documents\LedgerFlow\Data`
 
 ---
 

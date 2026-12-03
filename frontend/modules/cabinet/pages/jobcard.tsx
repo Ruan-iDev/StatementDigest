@@ -22,20 +22,39 @@ import {
   renderRows,
   toggleCollapsed,
 } from "@/modules/cabinet/lib/line-layout";
-import type { CabinetJob, CabinetJobLine, CabinetJobLineWrite } from "@/modules/cabinet/lib/types";
+import type { CabinetJob, CabinetJobLine, CabinetJobLineWrite, NestPlan, PricingResult } from "@/modules/cabinet/lib/types";
 import { useJobPricing } from "@/modules/cabinet/lib/use-job-pricing";
 import { AddProductDialog, type AddedProduct } from "@/modules/cabinet/pages/add-product-dialog";
-import { OptimizationSheet } from "@/modules/cabinet/pages/optimization-sheet";
+import { OptimizationView } from "@/modules/cabinet/pages/optimization-view";
 import { PricingSheet } from "@/modules/cabinet/pages/pricing-sheet";
+import { fitsAfterTrim, sawForBoard, sheetSizeFromDetail, trimLimitText, type SawSettings } from "@/modules/cabinet/lib/beam-saw";
+import { useCatalogueBoards } from "@/modules/cabinet/lib/timber-grain";
+import { useAreaSawSettings, useSawSettings } from "@/modules/cabinet/lib/saw-settings";
 import { measureForPrice } from "@/modules/practice/lib/price-basis";
 import { practiceApi } from "@/modules/practice/lib/api";
 import { cn } from "@/lib/utils";
-import type { PracticeParty } from "@/modules/practice/lib/types";
+import type { PracticeParty, PracticeProduct } from "@/modules/practice/lib/types";
 
 function num(value: string | number | null | undefined): number {
   if (value == null || value === "") return 0;
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function trimWarning(
+  line: CabinetJobLine,
+  detail: string | undefined,
+  saw: SawSettings,
+  boardFlags: { hasGrain?: boolean; allowTurn?: boolean },
+): string | null {
+  if (!detail || line.source_product_id != null) return null;
+  const sheet = sheetSizeFromDetail(detail);
+  if (!sheet) return null;
+  const board = sawForBoard(saw, boardFlags);
+  const length = num(line.length_mm);
+  const width = num(line.width_mm);
+  if (!(length > 0) || !(width > 0) || fitsAfterTrim(length, width, sheet.length, sheet.width, board)) return null;
+  return trimLimitText(sheet.length, sheet.width, board.trim);
 }
 
 function dimensions(line: CabinetJobLine): string {
@@ -73,6 +92,7 @@ function toSaveWrite(line: CabinetJobLine): CabinetJobLineWrite | null {
     quantity: num(line.quantity),
     length_mm: sizeOrNull(line.length_mm),
     width_mm: sizeOrNull(line.width_mm),
+    notes: (line.notes || "").trim() || null,
     source_product_id: line.source_product_id ?? null,
     bundle_path: path.length ? path : null,
   };
@@ -82,7 +102,78 @@ function intersects(rect: { left: number; top: number; right: number; bottom: nu
   return rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top;
 }
 
+function productFromLine(line: CabinetJobLine): PracticeProduct {
+  const length = sizeOrNull(line.length_mm);
+  const width = sizeOrNull(line.width_mm);
+  const family = line.family || "quantitative";
+  const area = family === "timber" || family === "square_meter";
+  const hasSize = length != null && length > 0 && width != null && width > 0;
+  return {
+    id: line.product_id ?? 0,
+    name: line.name,
+    family,
+    category: line.group_name ?? null,
+    description: line.detail ?? null,
+    supplier_stock_code: null,
+    cut_and_edge: (area || family === "quantitative") && hasSize,
+    price_basis: area ? (hasSize ? "square_meter" : "whole") : family === "linear_meter" ? "meter" : null,
+    retail_price: line.unit_price,
+    cost_price: line.unit_price,
+    is_archived: false,
+    created_at: "",
+    updated_at: "",
+  };
+}
+
+export type JobcardDesk = {
+  clientsHref: string;
+  clientFile: (partyId: number) => string;
+  jobs: {
+    get: (id: number) => Promise<CabinetJob>;
+    update: (
+      id: number,
+      body: {
+        party_id?: number;
+        job_reference?: string | null;
+        lines?: CabinetJobLineWrite[];
+        arrange?: boolean;
+      },
+    ) => Promise<CabinetJob>;
+    labourPreview: (lines: CabinetJobLineWrite[]) => Promise<CabinetJobLine[]>;
+    pricing: (
+      lines: Array<
+        CabinetJobLineWrite & {
+          detail?: string | null;
+          name?: string | null;
+          family?: string | null;
+          unit_price?: number | null;
+        }
+      >,
+    ) => Promise<PricingResult>;
+    savePlan: (id: number, plan: NestPlan) => Promise<NestPlan>;
+  };
+  libraryTile?: { label: string; hint: string; note: string };
+  /** Stone Flow export. The optimization window opens the Work Flow page preview. */
+  shopPdf?: boolean;
+};
+
+const CABINET_DESK: JobcardDesk = {
+  clientsHref: "/cabinet/clients",
+  clientFile: (partyId) => `/cabinet/clients/file?id=${partyId}`,
+  jobs: {
+    get: cabinetApi.jobs.get,
+    update: cabinetApi.jobs.update,
+    labourPreview: cabinetApi.jobs.labourPreview,
+    pricing: cabinetApi.jobs.pricing,
+    savePlan: cabinetApi.jobs.savePlan,
+  },
+};
+
 export function CabinetJobcardPage() {
+  return <JobcardPage desk={CABINET_DESK} />;
+}
+
+export function JobcardPage({ desk }: { desk: JobcardDesk }) {
   const router = useRouter();
   const params = useSearchParams();
   const id = Number(params.get("id"));
@@ -96,7 +187,8 @@ export function CabinetJobcardPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const [printNote, setPrintNote] = useState<string | null>(null);
-  const [stage, setStage] = useState<"products" | "pricing" | "optimization">("products");
+  const [stage, setStage] = useState<"products" | "pricing">("products");
+  const [optimizeOpen, setOptimizeOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveClientId, setMoveClientId] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -106,7 +198,11 @@ export function CabinetJobcardPage() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [dropBefore, setDropBefore] = useState<number | "end" | null>(null);
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [editor, setEditor] = useState<{ lineId: number; draft: AddedProduct } | null>(null);
   const labourSeq = useRef(0);
+  const editSeq = useRef(0);
+  const lineClickRef = useRef<{ id: number; at: number } | null>(null);
+  const lineOpenRef = useRef<{ id: number; at: number } | null>(null);
   const linesRef = useRef(lines);
   const dropRef = useRef<number | "end" | null>(null);
   const dragRef = useRef<{ kind: "line" | "group"; id: number | string } | null>(null);
@@ -114,15 +210,34 @@ export function CabinetJobcardPage() {
   const dismissedLabour = useRef(new Set<string>());
   const quietSources = useRef(new Set<number>());
   const mounted = useRef(true);
-  const pricing = useJobPricing(lines);
+  const pricing = useJobPricing(lines, desk.jobs.pricing);
+  const saw = useSawSettings();
+  const areaSaw = useAreaSawSettings();
+  const catalogue = useCatalogueBoards(lines.map((line) => line.product_id));
+  const boards: Record<string, { grain: boolean; allowTurn: boolean }> = {};
+  for (const [id, board] of Object.entries(catalogue)) {
+    boards[id] = { grain: board.grain, allowTurn: board.allowTurn };
+  }
   const sheetRows = (pricing.result?.rows ?? []).filter((row) => row.unit_label === "sheets");
+  const areaRows = (pricing.result?.rows ?? []).filter((row) => {
+    if (row.family !== "square_meter" || row.unit_label !== "m²" || row.product_id == null) return false;
+    if (!catalogue[String(row.product_id)]?.cutAndEdge) return false;
+    return lines.some(
+      (line) =>
+        line.source_product_id == null &&
+        line.product_id === row.product_id &&
+        num(line.length_mm) > 0 &&
+        num(line.width_mm) > 0,
+    );
+  });
+  const nestRows = [...sheetRows, ...areaRows];
   linesRef.current = lines;
 
   useEffect(() => {
-    if (stage === "optimization" && !pricing.loading && sheetRows.length === 0) {
-      setStage("pricing");
+    if (optimizeOpen && !pricing.loading && nestRows.length === 0) {
+      setOptimizeOpen(false);
     }
-  }, [stage, pricing.loading, sheetRows.length]);
+  }, [optimizeOpen, pricing.loading, nestRows.length]);
 
   function setDrop(value: number | "end" | null) {
     dropRef.current = value;
@@ -151,7 +266,7 @@ export function CabinetJobcardPage() {
     try {
       const parts = partLines(full);
       const labour = parts.length
-        ? await cabinetApi.jobs.labourPreview(
+        ? await desk.jobs.labourPreview(
             parts.flatMap((line) => {
               const write = toPartWrite(line);
               return write ? [write] : [];
@@ -210,7 +325,7 @@ export function CabinetJobcardPage() {
   useEffect(() => {
     if (!validId) return;
     let cancelled = false;
-    cabinetApi.jobs
+    desk.jobs
       .get(id)
       .then((row) => {
         if (cancelled) return;
@@ -239,14 +354,14 @@ export function CabinetJobcardPage() {
     };
     // applyLabour reads stable setters and the labour sequence ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, validId]);
+  }, [desk, id, validId]);
 
   function leave() {
     if (!job) {
-      router.push("/cabinet/clients");
+      router.push(desk.clientsHref);
       return;
     }
-    router.push(`/cabinet/clients/file?id=${job.party_id}`);
+    router.push(desk.clientFile(job.party_id));
   }
 
   async function saveLines(body: { party_id?: number; andClose?: boolean }) {
@@ -256,7 +371,7 @@ export function CabinetJobcardPage() {
       setError(null);
       const placed = await applyLabour(lines, missingLabourSources(lines));
       if (!placed) return;
-      const saved = await cabinetApi.jobs.update(job.id, {
+      const saved = await desk.jobs.update(job.id, {
         party_id: body.party_id,
         job_reference: reference.trim() || null,
         lines: placed.flatMap((line) => {
@@ -272,7 +387,7 @@ export function CabinetJobcardPage() {
       quietSources.current = sourcesWithoutLabour(saved.lines);
       clearSelection();
       setMoveOpen(false);
-      if (body.andClose) router.push(`/cabinet/clients/file?id=${saved.party_id}`);
+      if (body.andClose) router.push(desk.clientFile(saved.party_id));
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not save jobcard");
     } finally {
@@ -299,6 +414,7 @@ export function CabinetJobcardPage() {
       group_name: pick.product.category || null,
       length_mm: pick.lengthMm,
       width_mm: pick.widthMm,
+      notes: pick.notes.trim() || null,
       unit_price: unit,
       vat_rate: vatOn ? rate : 0,
       line_ex_vat: ex,
@@ -310,6 +426,75 @@ export function CabinetJobcardPage() {
     forgiveDismissed(changed);
     setLines(full);
     void applyLabour(full, changed);
+  }
+
+  function openLineEditor(line: CabinetJobLine) {
+    if (busy) return;
+    const now = performance.now();
+    const recent = lineOpenRef.current;
+    if (recent && recent.id === line.id && now - recent.at < 350) return;
+    lineOpenRef.current = { id: line.id, at: now };
+    const quantity = num(line.quantity);
+    setEditor({
+      lineId: line.id,
+      draft: {
+        product: productFromLine(line),
+        quantity: quantity > 0 ? quantity : 1,
+        lengthMm: sizeOrNull(line.length_mm),
+        widthMm: sizeOrNull(line.width_mm),
+        notes: line.notes || "",
+      },
+    });
+    if (line.product_id == null) return;
+    const seq = ++editSeq.current;
+    const lineId = line.id;
+    practiceApi.products
+      .get(line.product_id)
+      .then((product) => {
+        if (!mounted.current || seq !== editSeq.current) return;
+        setEditor((current) => {
+          if (!current || current.lineId !== lineId) return current;
+          return { ...current, draft: { ...current.draft, product } };
+        });
+      })
+      .catch(() => {
+        // The sizes already stored on the line are enough to edit it.
+      });
+  }
+
+  function updateLine(lineId: number, pick: AddedProduct) {
+    const currentLines = linesRef.current;
+    const current = currentLines.find((line) => line.id === lineId);
+    if (!current) return;
+    const family = pick.product.family || current.family || "quantitative";
+    const unit = num(pick.product.retail_price);
+    const vatOn = Boolean(job?.vat_enabled);
+    const rate = num(job?.vat_rate);
+    const measure = measureForPrice(family, pick.product.price_basis, pick.quantity, pick.lengthMm, pick.widthMm);
+    if (measure == null) return;
+    const ex = Math.round(measure * unit * 100) / 100;
+    const vat = vatOn ? Math.round(ex * (rate / 100) * 100) / 100 : 0;
+    const nextLine: CabinetJobLine = {
+      ...current,
+      product_id: pick.product.id > 0 ? pick.product.id : current.product_id,
+      quantity: pick.quantity,
+      name: pick.product.name,
+      family,
+      group_name: (pick.product.category || "").trim() || null,
+      length_mm: pick.lengthMm,
+      width_mm: pick.widthMm,
+      notes: pick.notes.trim() || null,
+      unit_price: unit,
+      vat_rate: vatOn ? rate : 0,
+      line_ex_vat: ex,
+      vat_amount: vat,
+      line_total: Math.round((ex + vat) * 100) / 100,
+    };
+    const full = currentLines.map((line) => (line.id === lineId ? nextLine : line));
+    const changed = changedSources(currentLines, full);
+    forgiveDismissed(changed);
+    setLines(full);
+    if (current.source_product_id == null) void applyLabour(full, changed);
   }
 
   function removeLines(targets: CabinetJobLine[]) {
@@ -475,12 +660,21 @@ export function CabinetJobcardPage() {
     const startX = event.clientX;
     const startY = event.clientY;
     let moved = false;
-    sheet.setPointerCapture(event.pointerId);
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       if (!moved && Math.hypot(dx, dy) < 4) return;
-      moved = true;
+      if (!moved) {
+        moved = true;
+        lineClickRef.current = null;
+        if (!sheet.hasPointerCapture(ev.pointerId)) {
+          try {
+            sheet.setPointerCapture(ev.pointerId);
+          } catch {
+            // The pointer can already be up.
+          }
+        }
+      }
       const rect = {
         left: Math.min(startX, ev.clientX),
         top: Math.min(startY, ev.clientY),
@@ -507,10 +701,22 @@ export function CabinetJobcardPage() {
       sheet.removeEventListener("pointermove", onMove);
       sheet.removeEventListener("pointerup", onUp);
       setMarquee(null);
-      if (!moved) {
-        const hit = startTarget.closest("[data-line-id], [data-group-key]");
-        if (!hit) clearSelection();
+      if (moved) return;
+      const row = startTarget.closest("[data-line-id]") as HTMLElement | null;
+      const lineId = row ? Number(row.dataset.lineId) : NaN;
+      const at = performance.now();
+      const last = lineClickRef.current;
+      if (row && Number.isFinite(lineId) && last && last.id === lineId && at - last.at <= 500) {
+        lineClickRef.current = null;
+        const line = linesRef.current.find((item) => item.id === lineId);
+        if (line) openLineEditor(line);
+      } else if (row && Number.isFinite(lineId)) {
+        lineClickRef.current = { id: lineId, at };
+      } else {
+        lineClickRef.current = null;
       }
+      const hit = startTarget.closest("[data-line-id], [data-group-key]");
+      if (!hit) clearSelection();
     };
     sheet.addEventListener("pointermove", onMove);
     sheet.addEventListener("pointerup", onUp);
@@ -609,16 +815,11 @@ export function CabinetJobcardPage() {
           >
             Pricing
           </button>
-          {sheetRows.length > 0 && (
+          {nestRows.length > 0 && (
             <button
               type="button"
-              className={cn(
-                "rounded-md px-3 py-2 text-left text-sm",
-                stage === "optimization"
-                  ? "bg-accent font-medium text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50",
-              )}
-              onClick={() => setStage("optimization")}
+              className="rounded-md px-3 py-2 text-left text-sm text-muted-foreground hover:bg-accent/50"
+              onClick={() => setOptimizeOpen(true)}
             >
               Optimization
             </button>
@@ -773,15 +974,6 @@ export function CabinetJobcardPage() {
             clientName={job.client_name}
             reference={reference}
           />
-        ) : stage === "optimization" ? (
-          <OptimizationSheet
-            lines={lines}
-            rows={sheetRows}
-            error={pricing.error}
-            number={job.number}
-            clientName={job.client_name}
-            reference={reference}
-          />
         ) : (
         <div
           ref={listRef}
@@ -796,6 +988,8 @@ export function CabinetJobcardPage() {
           {lines.length === 0 ? (
             <p className="text-sm text-muted-foreground">No products on this jobcard yet.</p>
           ) : (
+            <>
+            <p className="no-print mb-2 text-xs text-muted-foreground">Double-click a line to change its quantity or size.</p>
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b text-left text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
@@ -883,17 +1077,30 @@ export function CabinetJobcardPage() {
                   }
                   const line = row.line;
                   const chosenLine = lineIsChosen(line);
+                  const sheetDetail = line.product_id == null ? undefined : sheetRows.find((item) => item.product_id === line.product_id)?.detail;
+                  const flags = boards[String(line.product_id)];
+                  const overTrim = trimWarning(line, sheetDetail, line.family === "square_meter" ? areaSaw : saw, {
+                    hasGrain: flags?.grain,
+                    allowTurn: flags?.allowTurn,
+                  });
                   return (
                     <tr
                       key={line.id}
                       data-line-id={line.id}
                       data-drop-id={line.id}
+                      title={overTrim || "Double-click to edit"}
                       className={cn(
                         "border-b border-border/70",
+                        line.product_id != null && "cursor-pointer",
                         row.hidden && "jobcard-collapsed",
-                        !row.hidden && chosenLine && "bg-accent/60",
+                        overTrim ? "bg-destructive/15" : !row.hidden && chosenLine && "bg-accent/60",
                         dropMark(line.id, row.hidden),
                       )}
+                      onDoubleClick={(event) => {
+                        const target = event.target as HTMLElement;
+                        if (target.closest("button, input, textarea, select, a, label")) return;
+                        void openLineEditor(line);
+                      }}
                     >
                       <td className="no-print py-2">
                         <input
@@ -927,14 +1134,16 @@ export function CabinetJobcardPage() {
                         {num(line.quantity)}
                       </td>
                       <td className="py-2 pr-3">
-                        <div className="font-medium">{line.name}</div>
+                        <div className={cn("font-medium", overTrim && "text-destructive")}>{line.name}</div>
+                        {line.notes ? <div className="whitespace-pre-wrap text-xs text-muted-foreground">{line.notes}</div> : null}
+                        {overTrim ? <div className="text-xs font-medium text-destructive">{overTrim}</div> : null}
                         {line.detail ? (
                           <div className="text-xs text-muted-foreground">{line.detail}</div>
                         ) : line.group_name ? (
                           <div className="text-xs text-muted-foreground">{line.group_name}</div>
                         ) : null}
                       </td>
-                      <td className="py-2 pr-3 text-muted-foreground">{dimensions(line)}</td>
+                      <td className={cn("py-2 pr-3", overTrim ? "font-medium text-destructive" : "text-muted-foreground")}>{dimensions(line)}</td>
                       <td className="no-print py-2 text-right">
                         <button
                           type="button"
@@ -952,6 +1161,7 @@ export function CabinetJobcardPage() {
                 })}
               </tbody>
             </table>
+            </>
           )}
           {lines.length > 0 && (
             <div
@@ -969,7 +1179,39 @@ export function CabinetJobcardPage() {
           style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }}
         />
       )}
-      <AddProductDialog open={addOpen} onClose={() => setAddOpen(false)} onAdd={addProduct} />
+      <AddProductDialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onAdd={addProduct}
+        libraryTile={desk.libraryTile}
+      />
+      {editor && (
+        <AddProductDialog
+          key={editor.lineId}
+          open
+          editing={editor.draft}
+          onClose={() => setEditor(null)}
+          onAdd={(pick) => updateLine(editor.lineId, pick)}
+          libraryTile={desk.libraryTile}
+        />
+      )}
+      {optimizeOpen && nestRows.length > 0 ? (
+        <OptimizationView
+          rows={nestRows}
+          lines={lines}
+          number={job.number}
+          clientName={job.client_name}
+          reference={reference}
+          plan={job.nest_plan}
+          onSavePlan={async (plan) => {
+            const saved = await desk.jobs.savePlan(job.id, plan);
+            setJob((current) => (current ? { ...current, nest_plan: saved } : current));
+            return saved;
+          }}
+          onClose={() => setOptimizeOpen(false)}
+          shopPdf={desk.shopPdf}
+        />
+      ) : null}
     </div>
   );
 }

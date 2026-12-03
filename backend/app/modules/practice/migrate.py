@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from sqlalchemy import text
 
 
@@ -16,6 +18,190 @@ def _table_exists(conn, table: str) -> bool:
         {"n": table},
     ).fetchone()
     return row is not None
+
+
+def _ordered_columns(conn, table: str) -> list[str]:
+    rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+    return [row[1] for row in rows]
+
+
+def _foreign_key_target(conn, table: str, column: str) -> str | None:
+    for row in conn.execute(text(f"PRAGMA foreign_key_list({table})")).fetchall():
+        if row[3] == column:
+            return row[2]
+    return None
+
+
+def _remap_ledger_ids(conn, table: str, column: str) -> None:
+    """Point leftover Ledger Flow ids at the copied Work Flow ledger, when one exists."""
+    if "source_ledger_id" not in _columns(conn, "practice_ledgers"):
+        return
+    if "user_profile_id" not in _columns(conn, table):
+        return
+    conn.execute(
+        text(
+            f"""
+            UPDATE {table}
+            SET {column} = (
+                SELECT pl.id FROM practice_ledgers pl
+                WHERE pl.source_ledger_id = {table}.{column}
+                  AND pl.user_profile_id = {table}.user_profile_id
+            )
+            WHERE {column} IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM practice_ledgers pl WHERE pl.id = {table}.{column}
+              )
+              AND EXISTS (
+                  SELECT 1 FROM practice_ledgers pl
+                  WHERE pl.source_ledger_id = {table}.{column}
+                    AND pl.user_profile_id = {table}.user_profile_id
+              )
+            """
+        )
+    )
+
+
+def _retarget_ledger_foreign_key(conn, table: str, column: str) -> None:
+    """SQLite cannot alter a foreign key. Rebuild when it still points at ledgers."""
+    if table not in {"practice_expenses", "practice_documents"}:
+        return
+    if column not in {"ledger_id", "income_ledger_id"}:
+        return
+    if not _table_exists(conn, table) or not _table_exists(conn, "practice_ledgers"):
+        return
+    if _foreign_key_target(conn, table, column) != "ledgers":
+        return
+    _remap_ledger_ids(conn, table, column)
+    orphans = conn.execute(
+        text(
+            f"""
+            SELECT COUNT(*) FROM {table}
+            WHERE {column} IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM practice_ledgers pl WHERE pl.id = {table}.{column}
+              )
+            """
+        )
+    ).scalar()
+    if orphans:
+        return
+    create_row = conn.execute(
+        text("SELECT sql FROM sqlite_master WHERE type='table' AND name=:n"),
+        {"n": table},
+    ).fetchone()
+    if not create_row or not create_row[0] or "REFERENCES ledgers" not in create_row[0]:
+        return
+    indexes = [
+        row[0]
+        for row in conn.execute(
+            text(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type='index' AND tbl_name=:n AND sql IS NOT NULL"
+            ),
+            {"n": table},
+        ).fetchall()
+        if row[0]
+    ]
+    new_name = f"{table}__ledger_fk"
+    if _table_exists(conn, new_name):
+        conn.execute(text(f"DROP TABLE {new_name}"))
+    create_sql = create_row[0].replace(f"CREATE TABLE {table}", f"CREATE TABLE {new_name}", 1)
+    create_sql = create_sql.replace("REFERENCES ledgers", "REFERENCES practice_ledgers")
+    conn.execute(text(create_sql))
+    columns = _ordered_columns(conn, table)
+    column_list = ", ".join(columns)
+    conn.execute(
+        text(f"INSERT INTO {new_name} ({column_list}) SELECT {column_list} FROM {table}")
+    )
+    conn.execute(text(f"DROP TABLE {table}"))
+    conn.execute(text(f"ALTER TABLE {new_name} RENAME TO {table}"))
+    for index_sql in indexes:
+        conn.execute(text(index_sql))
+
+
+def _retarget_practice_ledger_fks(engine) -> None:
+    with engine.connect() as conn:
+        conn.execute(text("PRAGMA foreign_keys=OFF"))
+        conn.commit()
+        trans = conn.begin()
+        try:
+            _retarget_ledger_foreign_key(conn, "practice_expenses", "ledger_id")
+            _retarget_ledger_foreign_key(conn, "practice_documents", "income_ledger_id")
+            trans.commit()
+        except Exception:
+            trans.rollback()
+            raise
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+        conn.commit()
+
+
+_SPLIT_COMPANY = " · Company"
+_SPLIT_STAFF = " · Staff"
+
+
+def _fold_split_trail_lines(conn) -> None:
+    """Turn an older company line plus staff line into one trail line that lists both."""
+    if not _table_exists(conn, "practice_entries"):
+        return
+    if "paired_expense_id" not in _columns(conn, "practice_entries"):
+        return
+    rows = conn.execute(
+        text(
+            "SELECT id, user_profile_id, project_id, title, occurred_on, expense_id, amount "
+            "FROM practice_entries "
+            "WHERE entry_type = 'expense' AND paired_expense_id IS NULL "
+            "AND title LIKE :suffix "
+            "ORDER BY id"
+        ),
+        {"suffix": f"%{_SPLIT_COMPANY}"},
+    ).fetchall()
+    for entry_id, profile_id, project_id, title, occurred_on, expense_id, amount in rows:
+        if not title or not str(title).endswith(_SPLIT_COMPANY) or not expense_id:
+            continue
+        base = str(title)[: -len(_SPLIT_COMPANY)].strip()
+        if not base:
+            continue
+        staff_rows = conn.execute(
+            text(
+                "SELECT id, expense_id, amount, occurred_on FROM practice_entries "
+                "WHERE entry_type = 'expense' AND user_profile_id = :uid "
+                "AND project_id = :pid AND title = :title AND id != :id "
+                "ORDER BY id"
+            ),
+            {
+                "uid": profile_id,
+                "pid": project_id,
+                "title": f"{base}{_SPLIT_STAFF}",
+                "id": entry_id,
+            },
+        ).fetchall()
+        match = next((staff for staff in staff_rows if staff[3] == occurred_on and staff[1]), None)
+        if match is None:
+            continue
+        staff_entry_id, staff_expense_id, staff_amount, _when = match
+        vendor = None
+        if _table_exists(conn, "practice_expenses"):
+            vendor_row = conn.execute(
+                text("SELECT vendor_name FROM practice_expenses WHERE id = :id"),
+                {"id": expense_id},
+            ).fetchone()
+            vendor = vendor_row[0] if vendor_row else None
+        body = str(vendor).strip() if vendor else None
+        conn.execute(
+            text(
+                "UPDATE practice_entries "
+                "SET title = :title, amount = :amount, paired_expense_id = :paired, body = :body "
+                "WHERE id = :id"
+            ),
+            {
+                "title": base[:240],
+                "amount": str(Decimal(str(amount or 0)) + Decimal(str(staff_amount or 0))),
+                "paired": staff_expense_id,
+                "body": body or None,
+                "id": entry_id,
+            },
+        )
+        conn.execute(text("DELETE FROM practice_entries WHERE id = :id"), {"id": staff_entry_id})
 
 
 def migrate(engine) -> None:
@@ -73,6 +259,9 @@ def migrate(engine) -> None:
             )
         if "expense_id" not in cols:
             conn.execute(text("ALTER TABLE practice_entries ADD COLUMN expense_id INTEGER"))
+        if "paired_expense_id" not in cols:
+            conn.execute(text("ALTER TABLE practice_entries ADD COLUMN paired_expense_id INTEGER"))
+        _fold_split_trail_lines(conn)
         if "wage_id" not in cols:
             conn.execute(text("ALTER TABLE practice_entries ADD COLUMN wage_id INTEGER"))
         if "costing_id" not in cols:
@@ -127,6 +316,7 @@ def migrate(engine) -> None:
                         user_profile_id INTEGER NOT NULL,
                         staff_id INTEGER NOT NULL,
                         amount NUMERIC(18, 2) NOT NULL,
+                        direction VARCHAR(20) NOT NULL DEFAULT 'out',
                         occurred_on DATE,
                         notes TEXT,
                         created_at DATETIME,
@@ -146,6 +336,52 @@ def migrate(engine) -> None:
                 text(
                     "CREATE INDEX IF NOT EXISTS ix_practice_staff_loans_staff_id "
                     "ON practice_staff_loans (staff_id)"
+                )
+            )
+        if _table_exists(conn, "practice_staff_loans"):
+            loan_cols = _columns(conn, "practice_staff_loans")
+            if "direction" not in loan_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_staff_loans "
+                        "ADD COLUMN direction VARCHAR(20) NOT NULL DEFAULT 'out'"
+                    )
+                )
+        if not _table_exists(conn, "practice_staff_hr_notes"):
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE practice_staff_hr_notes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_profile_id INTEGER NOT NULL,
+                        staff_id INTEGER NOT NULL,
+                        category VARCHAR(30) NOT NULL,
+                        body TEXT NOT NULL,
+                        occurred_on DATE,
+                        created_at DATETIME,
+                        updated_at DATETIME,
+                        FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id),
+                        FOREIGN KEY(staff_id) REFERENCES practice_staff(id)
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_staff_hr_notes_user_profile_id "
+                    "ON practice_staff_hr_notes (user_profile_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_staff_hr_notes_staff_id "
+                    "ON practice_staff_hr_notes (staff_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_staff_hr_notes_category "
+                    "ON practice_staff_hr_notes (category)"
                 )
             )
         if _table_exists(conn, "practice_staff") and _table_exists(conn, "practice_staff_wage_history"):
@@ -325,6 +561,8 @@ def migrate(engine) -> None:
                 )
             if "notes_json" not in dcols:
                 conn.execute(text("ALTER TABLE practice_documents ADD COLUMN notes_json JSON"))
+            if "credit_reason" not in dcols:
+                conn.execute(text("ALTER TABLE practice_documents ADD COLUMN credit_reason TEXT"))
 
         if _table_exists(conn, "practice_document_lines"):
             lcols = _columns(conn, "practice_document_lines")
@@ -389,6 +627,12 @@ def migrate(engine) -> None:
                 conn.execute(
                     text(
                         "ALTER TABLE practice_settings ADD COLUMN cabinet_flow_enabled BOOLEAN NOT NULL DEFAULT 1"
+                    )
+                )
+            if "stone_flow_enabled" not in scols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_settings ADD COLUMN stone_flow_enabled BOOLEAN NOT NULL DEFAULT 1"
                     )
                 )
             added_shared_vat = False
@@ -460,6 +704,9 @@ def migrate(engine) -> None:
                 ("max_width_mm", "NUMERIC(18, 2)"),
                 ("thickness_mm", "NUMERIC(18, 2)"),
                 ("cut_and_edge", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("has_grain", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("allow_turn", "BOOLEAN NOT NULL DEFAULT 1"),
+                ("image_path", "VARCHAR(500)"),
                 ("price_basis", "VARCHAR(32)"),
                 ("linked_labour", "JSON"),
             ):
@@ -540,6 +787,152 @@ def migrate(engine) -> None:
                         {"p": pid, "n": "Sales / Invoice Income"},
                     )
 
+        if not _table_exists(conn, "practice_project_budget_lines"):
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE practice_project_budget_lines (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_profile_id INTEGER NOT NULL,
+                        project_id INTEGER NOT NULL,
+                        sort_order INTEGER NOT NULL DEFAULT 0,
+                        description VARCHAR(240) NOT NULL DEFAULT '',
+                        quantity NUMERIC(18, 2) NOT NULL DEFAULT 1,
+                        value NUMERIC(18, 2) NOT NULL DEFAULT 0,
+                        group_label VARCHAR(80),
+                        created_at DATETIME,
+                        FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id),
+                        FOREIGN KEY(project_id) REFERENCES practice_projects(id)
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_project_budget_lines_user_profile_id "
+                    "ON practice_project_budget_lines (user_profile_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_project_budget_lines_project_id "
+                    "ON practice_project_budget_lines (project_id)"
+                )
+            )
+        if _table_exists(conn, "practice_project_budget_lines"):
+            if "group_label" not in _columns(conn, "practice_project_budget_lines"):
+                conn.execute(
+                    text("ALTER TABLE practice_project_budget_lines ADD COLUMN group_label VARCHAR(80)")
+                )
+            if "is_heading" not in _columns(conn, "practice_project_budget_lines"):
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_project_budget_lines "
+                        "ADD COLUMN is_heading BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+            if "section" not in _columns(conn, "practice_project_budget_lines"):
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_project_budget_lines "
+                        "ADD COLUMN section VARCHAR(16) NOT NULL DEFAULT 'cost'"
+                    )
+                )
+
+        if not _table_exists(conn, "practice_project_budgets"):
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE practice_project_budgets (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_profile_id INTEGER NOT NULL,
+                        project_id INTEGER NOT NULL,
+                        income_source VARCHAR(16) NOT NULL DEFAULT 'quotes',
+                        quoted_amount NUMERIC(18, 2),
+                        FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id),
+                        FOREIGN KEY(project_id) REFERENCES practice_projects(id),
+                        UNIQUE (user_profile_id, project_id)
+                    )
+                    """
+                )
+            )
+
+        if not _table_exists(conn, "practice_project_raw_cost_lines"):
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE practice_project_raw_cost_lines (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_profile_id INTEGER NOT NULL,
+                        project_id INTEGER NOT NULL,
+                        sort_order INTEGER NOT NULL DEFAULT 0,
+                        description VARCHAR(240) NOT NULL DEFAULT '',
+                        group_label VARCHAR(80),
+                        is_heading BOOLEAN NOT NULL DEFAULT 0,
+                        supplier_cost NUMERIC(18, 2) NOT NULL DEFAULT 0,
+                        quantity NUMERIC(18, 2) NOT NULL DEFAULT 1,
+                        markup_percent NUMERIC(8, 2) NOT NULL DEFAULT 0,
+                        section VARCHAR(16) NOT NULL DEFAULT 'materials',
+                        created_at DATETIME,
+                        FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id),
+                        FOREIGN KEY(project_id) REFERENCES practice_projects(id)
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_project_raw_cost_lines_user_profile_id "
+                    "ON practice_project_raw_cost_lines (user_profile_id)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_project_raw_cost_lines_project_id "
+                    "ON practice_project_raw_cost_lines (project_id)"
+                )
+            )
+        if _table_exists(conn, "practice_project_raw_cost_lines"):
+            if "section" not in _columns(conn, "practice_project_raw_cost_lines"):
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_project_raw_cost_lines "
+                        "ADD COLUMN section VARCHAR(16) NOT NULL DEFAULT 'materials'"
+                    )
+                )
+
+        if not _table_exists(conn, "practice_project_groups"):
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE practice_project_groups (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_profile_id INTEGER NOT NULL,
+                        name VARCHAR(120) NOT NULL,
+                        created_at DATETIME,
+                        updated_at DATETIME,
+                        FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id)
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_project_groups_user_profile_id "
+                    "ON practice_project_groups (user_profile_id)"
+                )
+            )
+        if _table_exists(conn, "practice_projects"):
+            if "group_id" not in _columns(conn, "practice_projects"):
+                conn.execute(text("ALTER TABLE practice_projects ADD COLUMN group_id INTEGER"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_practice_projects_group_id "
+                    "ON practice_projects (group_id)"
+                )
+            )
+
+    _retarget_practice_ledger_fks(engine)
     _import_workflow_ledgers(engine)
 
 
@@ -687,6 +1080,68 @@ def _import_workflow_ledgers_tx(conn) -> None:
         ccols = _columns(conn, "practice_costing_lines")
         if "rate_mode" not in ccols:
             conn.execute(text("ALTER TABLE practice_costing_lines ADD COLUMN rate_mode VARCHAR(20)"))
+    if not _table_exists(conn, "practice_admin_folders"):
+        conn.execute(
+            text(
+                """
+                CREATE TABLE practice_admin_folders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_profile_id INTEGER NOT NULL,
+                    parent_id INTEGER,
+                    name VARCHAR(80) NOT NULL,
+                    created_at DATETIME,
+                    updated_at DATETIME,
+                    FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id),
+                    FOREIGN KEY(parent_id) REFERENCES practice_admin_folders(id)
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_practice_admin_folders_user_profile_id "
+                "ON practice_admin_folders (user_profile_id)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_practice_admin_folders_parent_id "
+                "ON practice_admin_folders (parent_id)"
+            )
+        )
+    if not _table_exists(conn, "practice_admin_documents"):
+        conn.execute(
+            text(
+                """
+                CREATE TABLE practice_admin_documents (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_profile_id INTEGER NOT NULL,
+                    folder_id INTEGER,
+                    label VARCHAR(160) NOT NULL,
+                    original_filename VARCHAR(240) NOT NULL,
+                    stored_path VARCHAR(400) NOT NULL,
+                    content_type VARCHAR(120) NOT NULL,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    created_at DATETIME,
+                    updated_at DATETIME,
+                    FOREIGN KEY(user_profile_id) REFERENCES user_profiles(id),
+                    FOREIGN KEY(folder_id) REFERENCES practice_admin_folders(id)
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_practice_admin_documents_user_profile_id "
+                "ON practice_admin_documents (user_profile_id)"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_practice_admin_documents_folder_id "
+                "ON practice_admin_documents (folder_id)"
+            )
+        )
     conn.execute(
         text(
             "INSERT INTO practice_meta (key, value) VALUES ('workflow_ledgers_imported', '1')"

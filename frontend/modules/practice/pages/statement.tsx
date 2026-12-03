@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
@@ -9,6 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { captureElementToPages, pagesToPdf } from "@/modules/practice/lib/capture-pages";
 import { practiceApi } from "@/modules/practice/lib/api";
+import { BudgetVsActual } from "@/modules/practice/pages/budget-vs-actual";
+import { RawCostCalculator } from "@/modules/practice/pages/raw-cost-calculator";
+import { InvoicePayBadge } from "@/modules/practice/pages/invoice-pay-badge";
 import { PdfPreviewModal, type PreviewPage } from "@/modules/practice/pages/pdf-preview-modal";
 import {
   expenseQuantityLabel,
@@ -17,10 +20,30 @@ import {
   type PracticeStaff,
   type PracticeTravel,
   type PracticeWage,
+  type PracticeIssuer,
   type ProjectStatement,
 } from "@/modules/practice/lib/types";
 
-type SheetTab = "flow" | "costing";
+type SheetTab = "flow" | "costing" | "budget" | "raw";
+
+/** Light paper for the costing sheet, on screen and in the captured PDF. */
+const costingPaper = {
+  "--background": "0 0% 100%",
+  "--foreground": "222 47% 11%",
+  "--card": "0 0% 100%",
+  "--card-foreground": "222 47% 11%",
+  "--popover": "0 0% 100%",
+  "--popover-foreground": "222 47% 11%",
+  "--muted": "210 16% 96%",
+  "--muted-foreground": "215 14% 38%",
+  "--secondary": "210 16% 96%",
+  "--secondary-foreground": "222 47% 11%",
+  "--accent": "210 16% 96%",
+  "--accent-foreground": "222 47% 11%",
+  "--border": "214 16% 82%",
+  "--input": "214 16% 82%",
+  colorScheme: "light",
+} as CSSProperties;
 
 function entryDate(entry: { occurred_on?: string | null; created_at: string }): string {
   return formatDate(entry.occurred_on || entry.created_at.slice(0, 10));
@@ -167,7 +190,7 @@ function CostingSheet({
   staff: PracticeStaff[];
   travels: PracticeTravel[];
 }) {
-  const invoices = data.invoices || [];
+  const invoices = (data.invoices || []).filter((inv) => inv.status !== "void");
   const payments = data.payments || [];
   const expenses = data.expenses || [];
   const wages = data.wages || [];
@@ -177,8 +200,8 @@ function CostingSheet({
   const projectExpenses = num(data.totals.expenses);
   const wagesTotal = wages.reduce((s, w) => s + num(w.amount), 0);
   const travelTotal = travelRows.reduce((s, t) => s + num(t.amount), 0);
-  const profit = income - projectExpenses;
-  const marginPct = income > 0 ? (profit / income) * 100 : null;
+  const totalExpenses = projectExpenses + wagesTotal + travelTotal;
+  const profit = income - totalExpenses;
 
   const invoiceBlocks = invoices.map((inv) => {
     const hits = payments.filter((p) => paymentHitsInvoice(p, inv.id));
@@ -291,7 +314,10 @@ function CostingSheet({
     .join(" → ");
 
   return (
-    <article className="costing-sheet overflow-hidden rounded-2xl border border-border/70 bg-card shadow-sm print:border-0 print:shadow-none">
+    <article
+      className="costing-sheet overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-sm print:border-0 print:shadow-none"
+      style={costingPaper}
+    >
       <header className="border-b border-border/60 px-8 py-8">
         <div className="flex flex-wrap items-start justify-between gap-6">
           <div className="min-w-0 space-y-2">
@@ -345,13 +371,18 @@ function CostingSheet({
           </div>
           <div className="rounded-xl border border-[hsl(var(--neon-lime)/0.35)] bg-[hsl(var(--neon-lime)/0.08)] px-4 py-3">
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              Profit margin
+              Profit
             </p>
-            <p className="mt-1 text-xl font-semibold tabular-nums">
-              {marginPct == null ? "—" : `${marginPct.toFixed(1)}%`}
+            <p
+              className={cn(
+                "mt-1 text-xl font-semibold tabular-nums",
+                profit < 0 && "text-red-700"
+              )}
+            >
+              {formatMoney(profit, currency)}
             </p>
             <p className="text-[11px] text-muted-foreground">
-              {formatMoney(profit, currency)} before wages and traveling
+              Income minus expenses, wages, and traveling
             </p>
           </div>
         </div>
@@ -377,10 +408,9 @@ function CostingSheet({
                           {inv.title ? ` · ${inv.title}` : ""}
                         </span>
                       </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        {[inv.issued_on ? formatDate(inv.issued_on) : null, unpaid <= 0.005 ? "Paid" : "Open"]
-                          .filter(Boolean)
-                          .join(" · ")}
+                      <p className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                        {inv.issued_on ? <span>{formatDate(inv.issued_on)}</span> : null}
+                        <InvoicePayBadge row={inv} />
                       </p>
                     </div>
                     <p className="shrink-0 text-sm font-semibold tabular-nums">
@@ -657,11 +687,14 @@ export function PracticeStatementPage() {
   const id = Number(search.get("id") || "");
   const [data, setData] = useState<ProjectStatement | null>(null);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [issuer, setIssuer] = useState<PracticeIssuer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<SheetTab>("flow");
   const [staff, setStaff] = useState<PracticeStaff[]>([]);
   const [travels, setTravels] = useState<PracticeTravel[]>([]);
   const [printing, setPrinting] = useState(false);
+  const budgetPaperRef = useRef<HTMLDivElement>(null);
+  const rawPaperRef = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<{
     title: string;
     pages: PreviewPage[];
@@ -695,13 +728,14 @@ export function PracticeStatementPage() {
           wages,
           totals: { ...st.totals, wages: String(wageSum) },
         });
-        if (st.has_logo) {
-          const url = await practiceApi.branding.logoObjectUrl();
-          setLogoUrl((prev) => {
-            if (prev) URL.revokeObjectURL(prev);
-            return url;
-          });
-        }
+        let logo: string | null = null;
+        if (st.has_logo) logo = await practiceApi.branding.logoObjectUrl();
+        const brand = await practiceApi.branding.get().catch(() => null);
+        setIssuer(brand?.profile_issuer ?? null);
+        setLogoUrl((prev) => {
+          if (prev && prev !== logo) URL.revokeObjectURL(prev);
+          return logo;
+        });
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not pull statement"));
     return () => {
@@ -731,16 +765,22 @@ export function PracticeStatementPage() {
   const projectName = data.project.name;
 
   async function printReport() {
-    const el = printRef.current;
+    const el = tab === "budget" ? budgetPaperRef.current : tab === "raw" ? rawPaperRef.current : printRef.current;
     if (!el) return;
     setPrinting(true);
     try {
       setError(null);
-      const pages = await captureElementToPages(el);
-      if (pages.length === 0) throw new Error("Nothing to print on this view.");
       const title =
-        tab === "costing" ? `Costing sheet · ${projectName}` : `Project flow · ${projectName}`;
-      const pdfBlob = await pagesToPdf(pages, title);
+        tab === "budget"
+          ? `Budget vs actual · ${projectName}`
+          : tab === "raw"
+            ? `Raw cost · ${projectName}`
+            : tab === "costing"
+              ? `Costing sheet · ${projectName}`
+              : `Project flow · ${projectName}`;
+      const pages = await captureElementToPages(el, "portrait");
+      if (pages.length === 0) throw new Error("Nothing to print on this view.");
+      const pdfBlob = await pagesToPdf(pages, title, "portrait");
       setPreview({ title, pages, pdfBlob });
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not open print preview");
@@ -780,8 +820,10 @@ export function PracticeStatementPage() {
         aria-label="Statement views"
       >
         <colgroup>
-          <col style={{ width: "50%" }} />
-          <col style={{ width: "50%" }} />
+          <col style={{ width: "25%" }} />
+          <col style={{ width: "25%" }} />
+          <col style={{ width: "25%" }} />
+          <col style={{ width: "25%" }} />
         </colgroup>
         <tbody>
           <tr>
@@ -789,6 +831,8 @@ export function PracticeStatementPage() {
               [
                 { id: "flow" as const, label: "Project Flow" },
                 { id: "costing" as const, label: "Project Costing Sheet" },
+                { id: "budget" as const, label: "Budget vs Actual" },
+                { id: "raw" as const, label: "Raw Cost" },
               ] as const
             ).map((opt) => (
               <td key={opt.id} className="p-0 align-middle">
@@ -797,7 +841,7 @@ export function PracticeStatementPage() {
                   role="tab"
                   aria-selected={tab === opt.id}
                   className={cn(
-                    "flex h-11 w-full items-center justify-center px-3 text-sm font-medium",
+                    "flex min-h-11 w-full items-center justify-center px-3 py-2 text-center text-sm font-medium leading-tight",
                     tab === opt.id
                       ? "bg-[hsl(var(--neon-cyan)/0.14)] text-foreground"
                       : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -922,10 +966,12 @@ export function PracticeStatementPage() {
               <CardDescription>Reference, value, and income ledger</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              {data.invoices.length === 0 ? (
+              {(data.invoices || []).filter((inv) => inv.status !== "void").length === 0 ? (
                 <p className="text-sm text-muted-foreground">No invoices on this file.</p>
               ) : (
-                data.invoices.map((inv) => (
+                (data.invoices || [])
+                  .filter((inv) => inv.status !== "void")
+                  .map((inv) => (
                   <div key={inv.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                     <span>
                       <span className="font-medium tabular-nums">{inv.number}</span>
@@ -1017,6 +1063,29 @@ export function PracticeStatementPage() {
         />
       )}
       </div>
+
+      {tab === "budget" && (
+        <BudgetVsActual
+          projectId={data.project.id}
+          data={data}
+          currency={currency}
+          paperRef={budgetPaperRef}
+          logoUrl={logoUrl}
+          issuer={issuer}
+        />
+      )}
+      {tab === "raw" && (
+        <RawCostCalculator
+          projectId={data.project.id}
+          projectName={data.project.name}
+          projectReference={data.project.reference}
+          clientName={data.project.client_name}
+          currency={currency}
+          paperRef={rawPaperRef}
+          logoUrl={logoUrl}
+          issuer={issuer}
+        />
+      )}
       <PdfPreviewModal
         open={Boolean(preview)}
         title={preview?.title || "Preview"}

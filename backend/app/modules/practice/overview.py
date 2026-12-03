@@ -12,10 +12,12 @@ from app.modules.practice.models import (
     DocumentKind,
     DocumentStatus,
     EntryType,
+    PartyKind,
     PracticeDocument,
     PracticeEntry,
     PracticeExpense,
     PracticeLedger,
+    PracticeParty,
     PracticeProject,
     PracticeStaff,
     PracticeTravel,
@@ -30,6 +32,8 @@ from app.modules.practice.schemas import (
     WorkflowMonthCol,
     WorkflowMonthLedgerRow,
     WorkflowMonthPLOut,
+    WorkflowPlDetailLine,
+    WorkflowPlDetailOut,
     WorkflowPLLine,
     WorkflowPLOut,
     WorkflowProjectCol,
@@ -37,6 +41,8 @@ from app.modules.practice.schemas import (
     WorkflowProjectPLOut,
     WorkflowReportLine,
     WorkflowReportOut,
+    WorkflowSupplierRow,
+    WorkflowSupplierSpendOut,
     WorkflowYearOption,
 )
 from app.services.money import quantize_money, to_decimal
@@ -398,6 +404,79 @@ def assemble_month_pl(
     )
 
 
+def _vendor_slot(row, supplier_names: dict[int, str]) -> tuple[str, str, int | None]:
+    """The vendor row key, the name to show, and a supplier card id when the name is that card.
+
+    A typed vendor wins. A blank vendor uses the linked supplier card. Otherwise the row is
+    No vendor. The key ignores case so Pump and pump are one row.
+    """
+    supplier_id = getattr(row, "supplier_id", None)
+    vendor = (getattr(row, "vendor_name", None) or "").strip()
+    if not vendor and supplier_id is not None:
+        vendor = (supplier_names.get(supplier_id) or "").strip()
+    if vendor:
+        kept_id = supplier_id if supplier_id in supplier_names else None
+        return vendor.casefold(), vendor, kept_id
+    return "\0no-vendor", "No vendor", None
+
+
+def assemble_supplier_spend(
+    expenses,
+    supplier_names: dict[int, str],
+    month_index: dict[tuple[int, int], int],
+    in_year,
+) -> tuple[list[WorkflowSupplierRow], list[Decimal], Decimal]:
+    """Expenses in this financial year, one row per vendor, on the profit-and-loss months.
+
+    The row is the vendor written on the expense. The ledger it was posted to is ignored.
+    A blank vendor uses the linked supplier card name, then "No vendor". Wages, travel,
+    and payments are not expenses, so they are not passed in.
+    """
+    slots: dict[str, dict] = {}
+    for row in expenses:
+        when = _expense_date(row)
+        if not in_year(when) or when is None:
+            continue
+        idx = month_index.get((when.year, when.month))
+        if idx is None:
+            continue
+        key, name, kept_id = _vendor_slot(row, supplier_names)
+        slot = slots.get(key)
+        if slot is None:
+            slot = {
+                "supplier_id": kept_id,
+                "name": name,
+                "amounts": [Decimal("0")] * 12,
+            }
+            slots[key] = slot
+        elif slot["supplier_id"] is None and kept_id is not None:
+            slot["supplier_id"] = kept_id
+        slot["amounts"][idx] += to_decimal(getattr(row, "amount", 0) or 0)
+
+    built: list[WorkflowSupplierRow] = []
+    for key, slot in slots.items():
+        amounts = [quantize_money(amount) for amount in slot["amounts"]]
+        total = quantize_money(sum(amounts, Decimal("0")))
+        if total == 0:
+            continue
+        built.append(
+            WorkflowSupplierRow(
+                supplier_id=slot["supplier_id"],
+                supplier_name=slot["name"],
+                blank=key == "\0no-vendor",
+                amounts=amounts,
+                total=total,
+            )
+        )
+    built.sort(key=lambda row: (row.supplier_name == "No vendor", row.supplier_name.casefold()))
+    width = 12
+    month_totals = [
+        quantize_money(sum((row.amounts[index] for row in built), Decimal("0"))) for index in range(width)
+    ]
+    total = quantize_money(sum(month_totals, Decimal("0")))
+    return built, month_totals, total
+
+
 def build_workflow_report(
     db: Session,
     profile: UserProfile,
@@ -468,6 +547,8 @@ def build_workflow_report(
         .all()
     )
 
+    from app.modules.practice.commerce import _paid_and_balance
+
     quotes: list[WorkflowReportLine] = []
     invoices: list[WorkflowReportLine] = []
     expenses: list[WorkflowReportLine] = []
@@ -481,6 +562,10 @@ def build_workflow_report(
             continue
         party = getattr(row, "party", None)
         project = getattr(row, "project", None)
+        paid_amount = Decimal("0")
+        balance_amount = Decimal("0")
+        if row.kind == DocumentKind.INVOICE.value:
+            paid_amount, balance_amount = _paid_and_balance(db, row)
         line = WorkflowReportLine(
             id=row.id,
             kind=row.kind,
@@ -493,6 +578,8 @@ def build_workflow_report(
             document_id=row.id,
             status=row.status,
             amount=quantize_money(row.amount),
+            amount_paid=quantize_money(paid_amount),
+            balance=quantize_money(balance_amount),
         )
         if row.kind == DocumentKind.QUOTE.value:
             quotes.append(line)
@@ -761,6 +848,24 @@ def build_workflow_report(
         calendar_lines, cal_income_cells, cal_expense_cells, project_names
     )
     month_pl = assemble_month_pl(ledger_lines, income_months, expense_months, months)
+    supplier_names = {
+        row.id: row.name
+        for row in db.query(PracticeParty)
+        .filter(
+            PracticeParty.user_profile_id == profile.id,
+            PracticeParty.kind == PartyKind.SUPPLIER.value,
+        )
+        .all()
+    }
+    supplier_rows, supplier_month_totals, supplier_total = assemble_supplier_spend(
+        exp_rows, supplier_names, month_index, in_year
+    )
+    supplier_spend = WorkflowSupplierSpendOut(
+        months=months,
+        rows=supplier_rows,
+        month_totals=supplier_month_totals,
+        total=supplier_total,
+    )
 
     def _pl_from(kind: str) -> list[WorkflowPLLine]:
         picked = [
@@ -820,4 +925,538 @@ def build_workflow_report(
         ),
         month_pl=month_pl,
         project_pl=project_pl,
+        supplier_spend=supplier_spend,
+    )
+
+
+def workflow_pl_detail(
+    db: Session,
+    profile: UserProfile,
+    *,
+    fy_start_year: int | None,
+    ledger_id: int | None,
+    ledger_type: str,
+    month: str,
+) -> WorkflowPlDetailOut:
+    """Captures that add up to one financial-year profit and loss ledger cell.
+
+    Income-ledger payments are included even when they are linked to an invoice.
+    That is how the month grid is added up, so the list total matches the cell.
+    """
+    if ledger_type not in {"income", "expense"}:
+        raise ValueError("type")
+    fy_start_month = int(profile.fy_start_month or profile_pref(db, profile.id, "fy_start_month", "3"))
+    currency = profile.currency or profile_pref(db, profile.id, "currency", "ZAR") or "ZAR"
+    primary_y = int(fy_start_year) if fy_start_year is not None else fy_start_year_for(date.today(), fy_start_month)
+    d_from, d_to = fy_bounds(date(primary_y, fy_start_month, 1), fy_start_month)
+    month_keys = fy_month_keys(primary_y, fy_start_month)
+    month_index = {(yy, mm): i for i, (yy, mm) in enumerate(month_keys)}
+
+    month_key = (month or "").strip()
+    if month_key == "total":
+        month_idx: int | None = None
+        month_label = fy_label(primary_y, fy_start_month)
+    else:
+        parts = month_key.split("-")
+        if len(parts) != 2 or len(parts[0]) != 4 or len(parts[1]) != 2:
+            raise ValueError("month")
+        try:
+            yy, mm = int(parts[0]), int(parts[1])
+        except ValueError as exc:
+            raise ValueError("month") from exc
+        if (yy, mm) not in month_index:
+            raise ValueError("month")
+        month_idx = month_index[(yy, mm)]
+        month_label = date(yy, mm, 1).strftime("%b %Y")
+
+    def in_cell(when: date | None) -> bool:
+        if when is None or when < d_from or when > d_to:
+            return False
+        if month_idx is None:
+            return True
+        return month_index.get((when.year, when.month)) == month_idx
+
+    ledger = db.get(PracticeLedger, ledger_id) if ledger_id is not None else None
+    if ledger is not None and ledger.user_profile_id != profile.id:
+        ledger = None
+    if ledger_id is None:
+        ledger_name = "Unassigned"
+    elif ledger is not None:
+        ledger_name = ledger.name
+    else:
+        ledger_name = "Removed ledger"
+
+    project_names = {
+        row.id: row.name
+        for row in db.query(PracticeProject).filter(PracticeProject.user_profile_id == profile.id).all()
+    }
+    ledger_types = {
+        row.id: row.type
+        for row in db.query(PracticeLedger).filter(PracticeLedger.user_profile_id == profile.id).all()
+    }
+    staff_names: dict[int, str] = {}
+
+    def staff_name(staff_id: int | None) -> str | None:
+        if not staff_id:
+            return None
+        if staff_id not in staff_names:
+            row = db.get(PracticeStaff, staff_id)
+            staff_names[staff_id] = row.name if row is not None and row.user_profile_id == profile.id else ""
+        return staff_names[staff_id] or None
+
+    lines: list[WorkflowPlDetailLine] = []
+
+    def add(
+        kind: str,
+        source_id: int,
+        when: date | None,
+        amount: Decimal,
+        title: str,
+        project_id: int | None,
+        number: str | None = None,
+        document_id: int | None = None,
+    ) -> None:
+        lines.append(
+            WorkflowPlDetailLine(
+                kind=kind,
+                id=source_id,
+                occurred_on=when,
+                number=number,
+                title=title or kind,
+                project_id=project_id,
+                project_name=project_names.get(project_id) if project_id is not None else None,
+                document_id=document_id,
+                amount=quantize_money(amount),
+            )
+        )
+
+    if ledger_type == "income":
+        docs = (
+            db.query(PracticeDocument)
+            .filter(
+                PracticeDocument.user_profile_id == profile.id,
+                PracticeDocument.is_archived.is_(False),
+                PracticeDocument.status != DocumentStatus.VOID.value,
+                PracticeDocument.kind == DocumentKind.INVOICE.value,
+            )
+            .all()
+        )
+        for row in docs:
+            when = _doc_date(row)
+            if row.income_ledger_id != ledger_id or not in_cell(when):
+                continue
+            add("invoice", row.id, when, to_decimal(row.amount), row.title, row.project_id, row.number, row.id)
+    else:
+        exp_rows = (
+            db.query(PracticeExpense)
+            .filter(
+                PracticeExpense.user_profile_id == profile.id,
+                PracticeExpense.is_archived.is_(False),
+            )
+            .all()
+        )
+        for row in exp_rows:
+            when = _expense_date(row)
+            if row.ledger_id != ledger_id or not in_cell(when):
+                continue
+            vendor = (row.vendor_name or "").strip()
+            title = f"{row.description} · {vendor}" if vendor else row.description
+            add("expense", row.id, when, to_decimal(row.amount), title, row.project_id)
+        wage_rows = db.query(PracticeWage).filter(PracticeWage.user_profile_id == profile.id).all()
+        for row in wage_rows:
+            when = _wage_date(row)
+            amt = to_decimal(row.amount)
+            if amt == 0 or getattr(row, "ledger_id", None) != ledger_id or not in_cell(when):
+                continue
+            who = staff_name(row.staff_id)
+            add("salary", row.id, when, amt, f"Wages · {who}" if who else "Wages", row.project_id)
+        travel_rows = db.query(PracticeTravel).filter(PracticeTravel.user_profile_id == profile.id).all()
+        for row in travel_rows:
+            when = _as_date(row.occurred_on) or _as_date(row.created_at)
+            amt = to_decimal(row.amount)
+            if amt == 0 or row.ledger_id != ledger_id or not in_cell(when):
+                continue
+            who = staff_name(row.staff_id)
+            note = (row.notes or "").strip()
+            title = note or "Travel"
+            if who:
+                title = f"{title} · {who}"
+            add("travel", row.id, when, amt, title, row.project_id)
+
+    pay_rows = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.user_profile_id == profile.id,
+            PracticeEntry.entry_type == EntryType.PAYMENT.value,
+        )
+        .all()
+    )
+    for row in pay_rows:
+        lid = getattr(row, "ledger_id", None)
+        if not lid or lid != ledger_id:
+            continue
+        when = _payment_date(row)
+        if not in_cell(when):
+            continue
+        kind = ledger_types.get(lid)
+        amt = to_decimal(row.amount)
+        if ledger_type == "expense" and kind == "expense":
+            add("payment", row.id, when, -amt, row.title or "Payment", row.project_id, None, row.document_id)
+        elif ledger_type == "income" and kind == "income":
+            add("payment", row.id, when, amt, row.title or "Payment", row.project_id, None, row.document_id)
+
+    lines.sort(key=lambda row: (row.occurred_on or date.min, row.kind, row.id))
+    total = quantize_money(sum((row.amount for row in lines), Decimal("0")))
+    return WorkflowPlDetailOut(
+        ledger_id=ledger_id,
+        ledger_name=ledger_name,
+        ledger_type=ledger_type,
+        month=month_key,
+        month_label=month_label,
+        currency=currency,
+        amount=total,
+        lines=lines,
+    )
+
+
+def _detail_out(
+    lines: list[WorkflowPlDetailLine],
+    *,
+    ledger_id: int | None,
+    ledger_name: str,
+    ledger_type: str,
+    month: str,
+    month_label: str,
+    currency: str,
+) -> WorkflowPlDetailOut:
+    lines.sort(key=lambda row: (row.occurred_on or date.min, row.kind, row.id))
+    total = quantize_money(sum((row.amount for row in lines), Decimal("0")))
+    return WorkflowPlDetailOut(
+        ledger_id=ledger_id,
+        ledger_name=ledger_name,
+        ledger_type=ledger_type,
+        month=month,
+        month_label=month_label,
+        currency=currency,
+        amount=total,
+        lines=lines,
+    )
+
+
+def _fy_cell_month(
+    profile: UserProfile,
+    db: Session,
+    fy_start_year: int | None,
+    month: str,
+) -> tuple[int, str, str, date, date, dict[tuple[int, int], int], int | None]:
+    fy_start_month = int(profile.fy_start_month or profile_pref(db, profile.id, "fy_start_month", "3"))
+    currency = profile.currency or profile_pref(db, profile.id, "currency", "ZAR") or "ZAR"
+    primary_y = int(fy_start_year) if fy_start_year is not None else fy_start_year_for(date.today(), fy_start_month)
+    d_from, d_to = fy_bounds(date(primary_y, fy_start_month, 1), fy_start_month)
+    month_keys = fy_month_keys(primary_y, fy_start_month)
+    month_index = {(yy, mm): i for i, (yy, mm) in enumerate(month_keys)}
+    month_key = (month or "").strip()
+    if month_key == "total":
+        return fy_start_month, currency, fy_label(primary_y, fy_start_month), d_from, d_to, month_index, None
+    parts = month_key.split("-")
+    if len(parts) != 2 or len(parts[0]) != 4 or len(parts[1]) != 2:
+        raise ValueError("month")
+    try:
+        yy, mm = int(parts[0]), int(parts[1])
+    except ValueError as exc:
+        raise ValueError("month") from exc
+    if (yy, mm) not in month_index:
+        raise ValueError("month")
+    return fy_start_month, currency, date(yy, mm, 1).strftime("%b %Y"), d_from, d_to, month_index, month_index[(yy, mm)]
+
+
+def workflow_supplier_detail(
+    db: Session,
+    profile: UserProfile,
+    *,
+    fy_start_year: int | None,
+    vendor: str,
+    blank: bool,
+    all_vendors: bool,
+    month: str,
+) -> WorkflowPlDetailOut:
+    """Expenses that add up to one By vendor cell. Wages, travel, and payments are left out."""
+    _fy_month, currency, month_label, d_from, d_to, month_index, month_idx = _fy_cell_month(
+        profile, db, fy_start_year, month
+    )
+    wanted = (vendor or "").strip()
+    if not all_vendors and not blank and not wanted:
+        raise ValueError("vendor")
+
+    def in_cell(when: date | None) -> bool:
+        if when is None or when < d_from or when > d_to:
+            return False
+        if month_idx is None:
+            return True
+        return month_index.get((when.year, when.month)) == month_idx
+
+    supplier_names = {
+        row.id: row.name
+        for row in db.query(PracticeParty)
+        .filter(
+            PracticeParty.user_profile_id == profile.id,
+            PracticeParty.kind == PartyKind.SUPPLIER.value,
+        )
+        .all()
+    }
+    ledger_names = {
+        row.id: row.name
+        for row in db.query(PracticeLedger).filter(PracticeLedger.user_profile_id == profile.id).all()
+    }
+    project_names = {
+        row.id: row.name
+        for row in db.query(PracticeProject).filter(PracticeProject.user_profile_id == profile.id).all()
+    }
+
+    def matches(row) -> bool:
+        if all_vendors:
+            return True
+        key, _name, _kept = _vendor_slot(row, supplier_names)
+        if blank:
+            return key == "\0no-vendor"
+        return key == wanted.casefold()
+
+    lines: list[WorkflowPlDetailLine] = []
+    exp_rows = (
+        db.query(PracticeExpense)
+        .filter(
+            PracticeExpense.user_profile_id == profile.id,
+            PracticeExpense.is_archived.is_(False),
+        )
+        .all()
+    )
+    for row in exp_rows:
+        when = _expense_date(row)
+        if not in_cell(when) or not matches(row):
+            continue
+        description = (row.description or "").strip() or "Expense"
+        ledger_label = ledger_names.get(row.ledger_id) if row.ledger_id else None
+        title = f"{description} · {ledger_label}" if ledger_label else description
+        lines.append(
+            WorkflowPlDetailLine(
+                kind="expense",
+                id=row.id,
+                occurred_on=when,
+                title=title,
+                project_id=row.project_id,
+                project_name=project_names.get(row.project_id) if row.project_id is not None else None,
+                amount=quantize_money(to_decimal(row.amount)),
+            )
+        )
+    label = "All vendors" if all_vendors else ("No vendor" if blank else wanted)
+    return _detail_out(
+        lines,
+        ledger_id=None,
+        ledger_name=label,
+        ledger_type="expense",
+        month=(month or "").strip(),
+        month_label=month_label,
+        currency=currency,
+    )
+
+
+def workflow_project_detail(
+    db: Session,
+    profile: UserProfile,
+    *,
+    calendar_year: int | None,
+    ledger_id: int | None,
+    ledger_type: str,
+    project: str,
+    all_ledgers: bool,
+) -> WorkflowPlDetailOut:
+    """Captures that add up to one By project cell, using the calendar-year rules.
+
+    A receipt linked to an invoice is not added again on an income ledger. An
+    expense-ledger payment is subtracted. Section totals pass all_ledgers.
+    """
+    if ledger_type not in {"income", "expense"}:
+        raise ValueError("type")
+    project_key = (project or "").strip()
+    if project_key == "total":
+        all_projects = True
+        wanted_project: int | None = None
+    elif project_key == "none":
+        all_projects = False
+        wanted_project = None
+    else:
+        try:
+            wanted_project = int(project_key)
+        except ValueError as exc:
+            raise ValueError("project") from exc
+        if wanted_project < 1:
+            raise ValueError("project")
+        all_projects = False
+
+    year = int(calendar_year) if calendar_year is not None else date.today().year
+    if year < 1900 or year > 2500:
+        raise ValueError("year")
+    start, end = date(year, 1, 1), date(year, 12, 31)
+    currency = profile.currency or profile_pref(db, profile.id, "currency", "ZAR") or "ZAR"
+
+    def in_year(when: date | None) -> bool:
+        return when is not None and start <= when <= end
+
+    def on_project(project_id: int | None) -> bool:
+        if all_projects:
+            return True
+        return project_id == wanted_project
+
+    def on_ledger(source_ledger_id: int | None) -> bool:
+        if all_ledgers:
+            return True
+        return source_ledger_id == ledger_id
+
+    ledger = db.get(PracticeLedger, ledger_id) if ledger_id is not None else None
+    if ledger is not None and ledger.user_profile_id != profile.id:
+        ledger = None
+    if all_ledgers:
+        ledger_name = "Total income" if ledger_type == "income" else "Total expenses"
+    elif ledger_id is None:
+        ledger_name = "Unassigned"
+    elif ledger is not None:
+        ledger_name = ledger.name
+    else:
+        ledger_name = "Removed ledger"
+
+    project_names = {
+        row.id: row.name
+        for row in db.query(PracticeProject).filter(PracticeProject.user_profile_id == profile.id).all()
+    }
+    ledger_types = {
+        row.id: row.type
+        for row in db.query(PracticeLedger).filter(PracticeLedger.user_profile_id == profile.id).all()
+    }
+    if all_projects:
+        place = f"Year {year}"
+    elif wanted_project is None:
+        place = "No project"
+    else:
+        place = project_names.get(wanted_project, "Removed project")
+
+    staff_names: dict[int, str] = {}
+
+    def staff_name(staff_id: int | None) -> str | None:
+        if not staff_id:
+            return None
+        if staff_id not in staff_names:
+            row = db.get(PracticeStaff, staff_id)
+            staff_names[staff_id] = row.name if row is not None and row.user_profile_id == profile.id else ""
+        return staff_names[staff_id] or None
+
+    lines: list[WorkflowPlDetailLine] = []
+
+    def add(
+        kind: str,
+        source_id: int,
+        when: date | None,
+        amount: Decimal,
+        title: str,
+        project_id: int | None,
+        number: str | None = None,
+        document_id: int | None = None,
+    ) -> None:
+        lines.append(
+            WorkflowPlDetailLine(
+                kind=kind,
+                id=source_id,
+                occurred_on=when,
+                number=number,
+                title=title or kind,
+                project_id=project_id,
+                project_name=project_names.get(project_id) if project_id is not None else None,
+                document_id=document_id,
+                amount=quantize_money(amount),
+            )
+        )
+
+    if ledger_type == "income":
+        docs = (
+            db.query(PracticeDocument)
+            .filter(
+                PracticeDocument.user_profile_id == profile.id,
+                PracticeDocument.is_archived.is_(False),
+                PracticeDocument.status != DocumentStatus.VOID.value,
+                PracticeDocument.kind == DocumentKind.INVOICE.value,
+            )
+            .all()
+        )
+        for row in docs:
+            when = _doc_date(row)
+            if not on_ledger(row.income_ledger_id) or not on_project(row.project_id) or not in_year(when):
+                continue
+            add("invoice", row.id, when, to_decimal(row.amount), row.title, row.project_id, row.number, row.id)
+    else:
+        exp_rows = (
+            db.query(PracticeExpense)
+            .filter(
+                PracticeExpense.user_profile_id == profile.id,
+                PracticeExpense.is_archived.is_(False),
+            )
+            .all()
+        )
+        for row in exp_rows:
+            when = _expense_date(row)
+            if not on_ledger(row.ledger_id) or not on_project(row.project_id) or not in_year(when):
+                continue
+            vendor = (row.vendor_name or "").strip()
+            title = f"{row.description} · {vendor}" if vendor else (row.description or "Expense")
+            add("expense", row.id, when, to_decimal(row.amount), title, row.project_id)
+        wage_rows = db.query(PracticeWage).filter(PracticeWage.user_profile_id == profile.id).all()
+        for row in wage_rows:
+            when = _wage_date(row)
+            amt = to_decimal(row.amount)
+            if amt == 0 or not on_ledger(getattr(row, "ledger_id", None)) or not on_project(row.project_id) or not in_year(when):
+                continue
+            who = staff_name(row.staff_id)
+            add("salary", row.id, when, amt, f"Wages · {who}" if who else "Wages", row.project_id)
+        travel_rows = db.query(PracticeTravel).filter(PracticeTravel.user_profile_id == profile.id).all()
+        for row in travel_rows:
+            when = _as_date(row.occurred_on) or _as_date(row.created_at)
+            amt = to_decimal(row.amount)
+            if amt == 0 or not on_ledger(row.ledger_id) or not on_project(row.project_id) or not in_year(when):
+                continue
+            who = staff_name(row.staff_id)
+            note = (row.notes or "").strip()
+            title = note or "Travel"
+            if who:
+                title = f"{title} · {who}"
+            add("travel", row.id, when, amt, title, row.project_id)
+
+    pay_rows = (
+        db.query(PracticeEntry)
+        .filter(
+            PracticeEntry.user_profile_id == profile.id,
+            PracticeEntry.entry_type == EntryType.PAYMENT.value,
+        )
+        .all()
+    )
+    for row in pay_rows:
+        lid = getattr(row, "ledger_id", None)
+        if not lid or not on_ledger(lid) or not on_project(row.project_id):
+            continue
+        when = _payment_date(row)
+        if not in_year(when):
+            continue
+        kind = ledger_types.get(lid)
+        amt = to_decimal(row.amount)
+        linked = row.document_id is not None or bool(row.document_ids)
+        if ledger_type == "expense" and kind == "expense":
+            add("payment", row.id, when, -amt, row.title or "Payment", row.project_id, None, row.document_id)
+        elif ledger_type == "income" and kind == "income" and not linked:
+            add("payment", row.id, when, amt, row.title or "Payment", row.project_id, None, row.document_id)
+
+    return _detail_out(
+        lines,
+        ledger_id=None if all_ledgers else ledger_id,
+        ledger_name=ledger_name,
+        ledger_type=ledger_type,
+        month=project_key,
+        month_label=place,
+        currency=currency,
     )

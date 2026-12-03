@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Boxes, ClipboardList, FolderOpen, Package, Users } from "lucide-react";
+import { Boxes, ClipboardList, FolderOpen, Package, SlidersHorizontal, Users } from "lucide-react";
 import { HubTile } from "@/components/hub-tile";
 import { cabinetApi } from "@/modules/cabinet/lib/api";
 import { practiceApi } from "@/modules/practice/lib/api";
@@ -48,7 +48,7 @@ export function CabinetHubPage() {
           title="Jobcards"
           description="Every jobcard on the system, in jobcard number order."
           icon={ClipboardList}
-          accent="cyan"
+          accent="magenta"
           badge={jobCount == null ? "…" : jobCount}
         />
         <HubTile
@@ -57,7 +57,7 @@ export function CabinetHubPage() {
           title="Projects"
           description="Same project folders. A folder shows only the jobs assigned to it."
           icon={FolderOpen}
-          accent="cyan"
+          accent="amber"
           badge={stats ? stats.open_project_count : "…"}
         />
         <HubTile
@@ -66,7 +66,7 @@ export function CabinetHubPage() {
           title="Cabinets"
           description="Default cabinets for the system and for quoting."
           icon={Boxes}
-          accent="lime"
+          accent="violet"
           badge="Soon"
         />
         <HubTile
@@ -77,6 +77,14 @@ export function CabinetHubPage() {
           icon={Package}
           accent="lime"
           badge={stats ? stats.product_count ?? "…" : "…"}
+        />
+        <HubTile
+          compact
+          href="/cabinet/configuration"
+          title="Configuration Manager"
+          description="Blade, trim on each side, and cut stages for timber and counted sheets."
+          icon={SlidersHorizontal}
+          accent="magenta"
         />
       </div>
     </div>

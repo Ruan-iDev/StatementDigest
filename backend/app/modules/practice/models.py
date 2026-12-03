@@ -95,6 +95,20 @@ class PracticeParty(Base):
     projects: Mapped[list["PracticeProject"]] = relationship(back_populates="client")
 
 
+class PracticeProjectGroup(Base):
+    """A labelled set of project files, such as one contractor's jobs."""
+
+    __tablename__ = "practice_project_groups"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user_profiles.id"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class PracticeProject(Base):
     """A job / project file — the spine of Practice."""
 
@@ -106,6 +120,9 @@ class PracticeProject(Base):
     )
     client_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("practice_parties.id"), nullable=True, index=True
+    )
+    group_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("practice_project_groups.id"), nullable=True, index=True
     )
     name: Mapped[str] = mapped_column(String(240), nullable=False)
     reference: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
@@ -142,6 +159,7 @@ class PracticeSettings(Base):
     ledger_flow_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     work_flow_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     cabinet_flow_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    stone_flow_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # One Practice logo for quotes, invoices, and project statements
     logo_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     # When True, From/issuer on quotes & invoices uses My Profile. Default off.
@@ -217,6 +235,8 @@ class PracticeDocument(Base):
         Integer, ForeignKey("practice_documents.id"), nullable=True, index=True
     )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default=DocumentStatus.DRAFT.value)
+    # Set when an invoice is cancelled through a credit note. The row stays.
+    credit_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Ordered note blocks: [{type: text|image, body?, path?, filename?}]
     notes_json: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
@@ -379,6 +399,12 @@ class PracticeProduct(Base):
     thickness_mm: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2), nullable=True)
     # Off: the jobcard adds the product as defined. On: ask for a cut size, and the optimizer may nest it.
     cut_and_edge: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Timber and square meter. On: the optimizer keeps the entered orientation and draws a grain arrow.
+    has_grain: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Timber and square meter. Off: parts stay as entered. Has grain forces this off.
+    allow_turn: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Timber and square metre only. A local picture of the board or slab, shown under the nest.
+    image_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     # whole | square_meter on timber and square metre. unit | meter on linear.
     price_basis: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     # Cutting labour for timber, square metre, and quantitative products.
@@ -492,6 +518,8 @@ class PracticeStaffLoan(Base):
         Integer, ForeignKey("practice_staff.id"), nullable=False, index=True
     )
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    # out = lent to the staff member. in = paid back. Existing rows are out.
+    direction: Mapped[str] = mapped_column(String(20), nullable=False, default="out")
     occurred_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -516,6 +544,28 @@ class PracticeStaffWageHistory(Base):
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="start")
     effective_on: Mapped[date] = mapped_column(Date, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PracticeStaffHrNote(Base):
+    """HR folder on a staff card: warnings, reviews, meetings, and general notes.
+
+    ``category`` is a stable code so a later HR report can filter these notes.
+    """
+
+    __tablename__ = "practice_staff_hr_notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user_profiles.id"), nullable=False, index=True
+    )
+    staff_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("practice_staff.id"), nullable=False, index=True
+    )
+    category: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    occurred_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class PracticeEntry(Base):
@@ -543,6 +593,10 @@ class PracticeEntry(Base):
         Integer, ForeignKey("practice_ledgers.id"), nullable=True, index=True
     )
     expense_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("practice_expenses.id"), nullable=True
+    )
+    # Staff half of a split expense. expense_id stays the company half. One trail line lists both.
+    paired_expense_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("practice_expenses.id"), nullable=True
     )
     wage_id: Mapped[Optional[int]] = mapped_column(
@@ -614,3 +668,111 @@ class PracticeCostingLine(Base):
     job_number: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
 
     sheet: Mapped["PracticeCostingSheet"] = relationship(back_populates="lines")
+
+
+class PracticeProjectBudgetLine(Base):
+    """One budget line. Cost lines are quantity × value. Income lines are a single value."""
+
+    __tablename__ = "practice_project_budget_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user_profiles.id"), nullable=False, index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("practice_projects.id"), nullable=False, index=True
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    description: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("1.00"))
+    value: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("0.00"))
+    # Sublines store the heading text here. A heading row leaves this empty.
+    group_label: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    # A heading is the parent. Its quantity and value are not part of the total.
+    is_heading: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # cost: projected cost. income: the income plan, including variance orders.
+    section: Mapped[str] = mapped_column(String(16), nullable=False, default="cost")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PracticeProjectRawCostLine(Base):
+    """One raw-cost row. A heading holds sublines. Money is calculated, not stored."""
+
+    __tablename__ = "practice_project_raw_cost_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user_profiles.id"), nullable=False, index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("practice_projects.id"), nullable=False, index=True
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    description: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    # Sublines store the heading text here. A heading row leaves this empty.
+    group_label: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    is_heading: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Price for one. Total cost is this times quantity.
+    supplier_cost: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("0.00"))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False, default=Decimal("1.00"))
+    markup_percent: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False, default=Decimal("0.00"))
+    # materials: supplier cost times quantity, then markup added on top.
+    # share: labour or consumables, a percent of the materials cost, not added on top.
+    section: Mapped[str] = mapped_column(String(16), nullable=False, default="materials")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PracticeProjectBudget(Base):
+    """Legacy quoted-income choice. Income lines on the sheet replace it once they are saved."""
+
+    __tablename__ = "practice_project_budgets"
+    __table_args__ = (UniqueConstraint("user_profile_id", "project_id", name="uq_practice_project_budget"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user_profiles.id"), nullable=False, index=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("practice_projects.id"), nullable=False, index=True
+    )
+    # quotes: sum the quotes on the project file. manual: use quoted_amount.
+    income_source: Mapped[str] = mapped_column(String(16), nullable=False, default="quotes")
+    quoted_amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2), nullable=True)
+
+
+class PracticeAdminFolder(Base):
+    """A folder in the Work Flow admin filing cabinet. Folders can contain folders."""
+
+    __tablename__ = "practice_admin_folders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user_profiles.id"), nullable=False, index=True
+    )
+    parent_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("practice_admin_folders.id"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class PracticeAdminDocument(Base):
+    """A labelled file kept in the admin cabinet. It does not post to a project or a ledger."""
+
+    __tablename__ = "practice_admin_documents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_profile_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("user_profiles.id"), nullable=False, index=True
+    )
+    folder_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("practice_admin_folders.id"), nullable=True, index=True
+    )
+    label: Mapped[str] = mapped_column(String(160), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(240), nullable=False)
+    stored_path: Mapped[str] = mapped_column(String(400), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

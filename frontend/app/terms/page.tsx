@@ -204,7 +204,7 @@ export default function TermsPage() {
 
       <div className="flex flex-wrap gap-2">
         <Link
-          href="/"
+          href="/practice"
           className="inline-flex h-9 items-center rounded-md border-2 border-input bg-card/60 px-3 text-sm font-medium hover:border-[hsl(var(--neon-cyan)/0.5)] hover:bg-accent"
         >
           Back to Home

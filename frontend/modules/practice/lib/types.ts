@@ -50,7 +50,7 @@ const DOCUMENT_STATUS_LABEL: Record<string, string> = {
   declined: "Declined",
   invoiced: "Invoiced",
   paid: "Paid",
-  void: "Void",
+  void: "Cancelled",
 };
 
 export function documentStatusLabel(status: string | null | undefined): string {
@@ -62,6 +62,7 @@ export type PracticeFlags = {
   ledger_flow_enabled: boolean;
   work_flow_enabled: boolean;
   cabinet_flow_enabled: boolean;
+  stone_flow_enabled: boolean;
 };
 
 export type PracticeParty = {
@@ -99,6 +100,7 @@ export type PracticeEntry = {
   document_ids?: number[] | null;
   ledger_id?: number | null;
   expense_id: number | null;
+  paired_expense_id?: number | null;
   wage_id?: number | null;
   travel_id?: number | null;
   occurred_on: string | null;
@@ -151,10 +153,27 @@ export type CostingSheet = {
   updated_at: string;
 };
 
+export type PracticeProjectGroup = {
+  id: number;
+  name: string;
+  created_at: string;
+};
+
+export type ProjectSummary = {
+  id: number;
+  name: string;
+  reference: string | null;
+  client_name: string | null;
+  status: string;
+  is_archived: boolean;
+  updated_at: string;
+};
+
 export type PracticeProject = {
   id: number;
   client_id: number | null;
   client_name: string | null;
+  group_id?: number | null;
   name: string;
   reference: string | null;
   status: ProjectStatus;
@@ -236,6 +255,8 @@ export type WorkflowReportLine = {
   document_id: number | null;
   status: string | null;
   amount: string;
+  amount_paid?: string | number;
+  balance?: string | number;
 };
 
 export type WorkflowLedgerLine = {
@@ -289,6 +310,44 @@ export type WorkflowMonthPL = {
   net_result: string;
 };
 
+export type WorkflowSupplierRow = {
+  supplier_id: number | null;
+  supplier_name: string;
+  blank?: boolean;
+  amounts: string[];
+  total: string;
+};
+
+export type WorkflowSupplierSpend = {
+  months: WorkflowMonthCol[];
+  rows: WorkflowSupplierRow[];
+  month_totals: string[];
+  total: string;
+};
+
+export type WorkflowPlDetailLine = {
+  kind: string;
+  id: number;
+  occurred_on?: string | null;
+  number?: string | null;
+  title: string;
+  project_id?: number | null;
+  project_name?: string | null;
+  document_id?: number | null;
+  amount: string;
+};
+
+export type WorkflowPlDetail = {
+  ledger_id: number | null;
+  ledger_name: string;
+  ledger_type: string;
+  month: string;
+  month_label: string;
+  currency: string;
+  amount: string;
+  lines: WorkflowPlDetailLine[];
+};
+
 export type WorkflowProjectCol = {
   project_id: number | null;
   name: string;
@@ -335,6 +394,7 @@ export type WorkflowReport = {
   pl?: WorkflowPL;
   month_pl?: WorkflowMonthPL;
   project_pl?: WorkflowProjectPL;
+  supplier_spend?: WorkflowSupplierSpend;
 };
 
 export type AddressCard = {
@@ -423,6 +483,26 @@ export type BankSnapshot = {
   bank_extra?: string | null;
 };
 
+export type DocumentReceipt = {
+  occurred_on: string | null;
+  amount: string | number;
+};
+
+export type DocumentSummary = {
+  id: number;
+  kind: DocumentKind;
+  number: string;
+  title: string;
+  amount: string;
+  amount_paid?: string | number;
+  balance?: string | number;
+  status: DocumentStatus;
+  party_name: string | null;
+  issued_on: string | null;
+  is_archived: boolean;
+  updated_at: string;
+};
+
 export type PracticeDocument = {
   id: number;
   kind: DocumentKind;
@@ -431,6 +511,7 @@ export type PracticeDocument = {
   amount: string;
   amount_paid?: string | number;
   balance?: string | number;
+  receipts?: DocumentReceipt[];
   issued_on: string | null;
   due_on: string | null;
   party_id: number | null;
@@ -442,6 +523,7 @@ export type PracticeDocument = {
   source_quote_id: number | null;
   source_quote_number: string | null;
   status: DocumentStatus;
+  credit_reason?: string | null;
   notes: string | null;
   notes_json?: NoteBlock[] | null;
   vat_enabled?: boolean;
@@ -476,6 +558,31 @@ export function invoiceBalanceOf(row: {
   if (row.balance != null && String(row.balance) !== "") return Math.max(0, moneyNumber(row.balance));
   if (row.status === "paid") return 0;
   return Math.max(0, Math.round((moneyNumber(row.amount) - moneyNumber(row.amount_paid)) * 100) / 100);
+}
+
+export type InvoicePayMark = {
+  key: "paid" | "partial" | "unpaid" | "void";
+  label: string;
+  variant: "danger" | "warning" | "info" | "outline" | "notice";
+};
+
+/** Paid when settled, Partial Paid when some receipts are allocated, Unpaid when none are. */
+export function invoicePayLabel(row: {
+  status?: string | null;
+  amount?: string | number | null;
+  amount_paid?: string | number | null;
+  balance?: string | number | null;
+}): InvoicePayMark {
+  if (row.status === "void") return { key: "void", label: "Cancelled", variant: "notice" };
+  const allocated = moneyNumber(row.amount_paid);
+  const balance = invoiceBalanceOf(row);
+  if (allocated > 0.004 && balance > 0.004) {
+    return { key: "partial", label: "Partial Paid", variant: "warning" };
+  }
+  if (row.status === "paid" || (allocated > 0.004 && balance <= 0.004)) {
+    return { key: "paid", label: "Paid", variant: "danger" };
+  }
+  return { key: "unpaid", label: "Unpaid", variant: "info" };
 }
 
 export type DocumentPreviewPage = {
@@ -568,6 +675,104 @@ export type SupplierStatement = {
   totals: { spent: string; count: number };
 };
 
+export type ClientStatementAllocation = {
+  invoice_id: number;
+  invoice_number: string;
+  amount: string;
+};
+
+export type ClientStatementInvoice = {
+  id: number;
+  number: string;
+  title: string;
+  issued_on: string | null;
+  project_id: number | null;
+  project_name: string | null;
+  status: string;
+  cancelled: boolean;
+  marked_paid: boolean;
+  amount: string;
+  amount_paid: string;
+  balance: string;
+};
+
+export type ClientStatementPayment = {
+  id: number;
+  occurred_on: string | null;
+  title: string;
+  note: string | null;
+  project_id: number | null;
+  project_name: string | null;
+  amount: string;
+  allocations: ClientStatementAllocation[];
+  elsewhere: string;
+};
+
+export type ClientStatement = {
+  client_id: number;
+  client_name: string;
+  opened_on: string | null;
+  closed_on: string | null;
+  invoices: ClientStatementInvoice[];
+  payments: ClientStatementPayment[];
+  totals: {
+    invoiced: string;
+    paid: string;
+    balance: string;
+    invoice_count: number;
+    payment_count: number;
+  };
+};
+
+export type ProjectBudgetLine = {
+  id: number;
+  sort_order: number;
+  description: string;
+  quantity: string;
+  value: string;
+  line_total: string;
+  group_label?: string | null;
+  is_heading?: boolean;
+  /** cost: projected cost. income: the income plan. */
+  section?: "cost" | "income" | string;
+};
+
+export type ProjectBudget = {
+  project_id: number;
+  lines: ProjectBudgetLine[];
+  projected_cost: string;
+  projected_income?: string;
+  /** quotes: paper-trail quotes. manual: quoted_amount. lines: income lines on the sheet. */
+  income_source?: "quotes" | "manual" | "lines" | string;
+  quoted_amount?: string | number | null;
+};
+
+export type ProjectRawCostLine = {
+  id: number;
+  sort_order: number;
+  description: string;
+  supplier_cost: string;
+  quantity: string;
+  markup_percent: string;
+  total_cost: string;
+  line_total: string;
+  profit: string;
+  group_label?: string | null;
+  is_heading?: boolean;
+  /** materials: bill of materials. share: a percent of the materials cost. */
+  section?: "materials" | "share" | string;
+};
+
+export type ProjectRawCost = {
+  project_id: number;
+  lines: ProjectRawCostLine[];
+  headings: { name: string; total_cost: string; line_total: string; profit: string }[];
+  materials_cost?: string;
+  total_cost: string;
+  line_total: string;
+  profit: string;
+};
+
 export type ProjectStatement = {
   project: PracticeProject;
   notes: PracticeEntry[];
@@ -634,7 +839,7 @@ export type DocumentWrite = {
   lines?: { item: string; description: string; quantity: number | string; unit_price: number | string }[];
 };
 
-export type ClientFileTab = "quotes" | "invoices" | "projects";
+export type ClientFileTab = "quotes" | "invoices" | "projects" | "raw-cost";
 
 export function clientFileHref(id: number, tab?: ClientFileTab): string {
   const q = new URLSearchParams({ id: String(id) });
@@ -791,10 +996,13 @@ export type StaffWageHistory = {
   created_at: string;
 };
 
+export type StaffLoanDirection = "in" | "out";
+
 export type StaffLoan = {
   id: number;
   staff_id: number;
   amount: string | number;
+  direction?: StaffLoanDirection | string;
   occurred_on: string | null;
   notes: string | null;
   created_at: string;
@@ -804,6 +1012,69 @@ export type StaffLoanWrite = {
   amount: number;
   occurred_on?: string | null;
   notes?: string | null;
+  direction?: StaffLoanDirection;
+};
+
+export type StaffHrNoteCategory = "warning" | "performance" | "general" | "positive" | "negative";
+
+export const STAFF_HR_NOTE_CATEGORIES: { value: StaffHrNoteCategory; label: string }[] = [
+  { value: "warning", label: "Warnings" },
+  { value: "performance", label: "Performance Note" },
+  { value: "general", label: "General Notes" },
+  { value: "positive", label: "Positive Review" },
+  { value: "negative", label: "Negative reviews" },
+];
+
+export function staffHrNoteCategoryLabel(category?: string | null): string {
+  return STAFF_HR_NOTE_CATEGORIES.find((item) => item.value === category)?.label || "Note";
+}
+
+export type StaffHrNote = {
+  id: number;
+  staff_id: number;
+  staff_name?: string | null;
+  category: StaffHrNoteCategory | string;
+  body: string;
+  occurred_on: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type StaffHrNoteWrite = {
+  category: StaffHrNoteCategory;
+  body: string;
+  occurred_on?: string | null;
+};
+
+export type AdminFolder = {
+  id: number;
+  parent_id: number | null;
+  name: string;
+  path: string;
+};
+
+export type AdminDocument = {
+  id: number;
+  folder_id: number | null;
+  label: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  path: string;
+  created_at: string;
+};
+
+export type AdminCabinet = {
+  folder_id: number | null;
+  breadcrumbs: { id: number; name: string }[];
+  folders: AdminFolder[];
+  documents: AdminDocument[];
+  tree: AdminFolder[];
+};
+
+export type AdminSearch = {
+  folders: AdminFolder[];
+  documents: AdminDocument[];
 };
 
 export type StaffStatement = {
@@ -836,6 +1107,9 @@ export type PracticeProduct = {
   max_width_mm?: string | number | null;
   thickness_mm?: string | number | null;
   cut_and_edge?: boolean;
+  has_grain?: boolean;
+  allow_turn?: boolean;
+  has_image?: boolean;
   price_basis?: "whole" | "square_meter" | "unit" | "meter" | string | null;
   linked_labour?: ProductLabourLink[] | null;
   cost_price: string | number;
@@ -859,6 +1133,8 @@ export type ProductWrite = {
   max_width_mm?: number | string | null;
   thickness_mm?: number | string | null;
   cut_and_edge?: boolean;
+  has_grain?: boolean;
+  allow_turn?: boolean;
   price_basis?: "whole" | "square_meter" | "unit" | "meter" | string | null;
   linked_labour?: ProductLabourLink[] | null;
   cost_price?: number | string | null;

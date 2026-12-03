@@ -282,7 +282,7 @@ export default function UploadPage() {
             Three easy steps — pick your bank, add files, then process.
           </p>
         </div>
-        <Button type="button" variant="outline" onClick={() => router.push("/")}>
+        <Button type="button" variant="outline" onClick={() => router.push("/ledger")}>
           <ArrowLeft className="mr-2 h-4 w-4" />
           Ledger Flow
         </Button>
@@ -621,7 +621,7 @@ export default function UploadPage() {
               className="h-11"
               onClick={() => {
                 setSuccessOpen(false);
-                router.push("/");
+                router.push("/ledger");
               }}
             >
               Back to dashboard

@@ -42,7 +42,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = React.useState<ThemeAppearance>(DEFAULT_APPEARANCE);
   const [pack, setPackState] = React.useState<ThemePackId>(DEFAULT_THEME_PACK);
 
-  React.useEffect(() => {
+  const readStoredTheme = React.useCallback(() => {
     const storedPack = localStorage.getItem(THEME_PACK_STORAGE_KEY);
     const storedAppearance = localStorage.getItem(THEME_APPEARANCE_STORAGE_KEY);
     const nextPack = isThemePackId(storedPack) ? storedPack : DEFAULT_THEME_PACK;
@@ -51,6 +51,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setTheme(nextAppearance);
     applyTheme(nextPack, nextAppearance);
   }, []);
+
+  React.useEffect(() => {
+    readStoredTheme();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== THEME_PACK_STORAGE_KEY && event.key !== THEME_APPEARANCE_STORAGE_KEY) return;
+      readStoredTheme();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [readStoredTheme]);
 
   const setAppearance = React.useCallback((next: ThemeAppearance) => {
     setTheme(next);

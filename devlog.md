@@ -7,7 +7,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 |--------|------:|
 | **Total hours (all days)** | **~40+** (estimate across multi-session desktop product work) |
 | **Days logged** | 2+ |
-| **Last updated** | 2026-10-08 · **v2.1.4** portable EXE |
+| **Last updated** | 2026-12-01 · phone Work Flow on `develop-mobile`, not committed, not a release |
 
 ---
 
@@ -21,6 +21,82 @@ Hours are **focused development time** for that calendar day (design + build + d
 ---
 
 ## Log
+
+### 2026-12-01
+
+**Hours:** not clocked  
+**Who:** Solo  
+**Shipped:** no. Branch `develop-mobile`. Nothing committed. The working tree still holds the earlier uncommitted Flow work as well, so do not commit the whole tree as the phone slice. App version stays **v2.1.8** in the dev server. The installed Flow app does not include `/m`.
+
+Resume here after the reboot. The owner stopped to restart the PC.
+
+- Phone Work Flow is a web page at `/m`, not an App Store app and not something installed inside Supabase. On a wide browser it sits in a phone frame. On a real phone the frame goes away and the screens fill the display
+- Sign-in on `/m` is the short phone form. The desktop welcome stays on the other routes
+- The phone signs in with the Flow username and password, names itself, and waits. The PC app asks to approve or decline that device. The database password stays in `cloud-link.json` on the computer. An approved phone is remembered and opens on the next visit
+- The computer must already have linked Supabase. A phone that is not on this PC still needs the site hosted, because the phone and the PC app have to reach the same API
+- Screens: projects and a paper-trail note, quotes, invoices, reports. Share is on the PDF preview
+- Files: `backend/app/mobile_link.py`, `backend/app/mobile_session.py`, `backend/app/api/mobile.py`, `frontend/app/m/`, `frontend/modules/mobile/`, `frontend/components/phone-link-prompt.tsx`
+- Tests: `backend/tests/test_mobile_link.py` passed (7). Signed-in screens were not clicked through in the browser
+- To open it again: close the installed Flow app if it is holding ports 3470 and 8470, start the dev API and UI the usual way, then open http://localhost:3470/m. Do not use the installed app for this slice
+
+### 2026-11-23
+
+**Hours:** not clocked  
+**Who:** Solo  
+**Shipped:** no version bump. App remains **v2.1.6**. Dev server only. The installed setup and portable exe do not include this until the next desktop build.
+
+The working books stay in the local SQLite file. Supabase gets changed rows in the background, about every 10 minutes, when the cloud link is live. Requests do not use Postgres. Resume from this section and from [docs/TODO.md](docs/TODO.md).
+
+- Sign-in and app start on a live cloud link run the full cloud check before the books open. The screen shows a spinner: "Checking the cloud for the latest invoice numbers." If the cloud cannot be reached, the app still opens
+- Log out on a live link runs that same check, shows "Syncing updates", and signs out only after the server says the copy is up to date. Stay, Try again, and Log out anyway are the choices when it does not finish. A local-only file logs out immediately
+- A new quote, invoice, or RFQ made while the cloud sequence is not confirmed is saved as `s-QTE-001`, `s-INV-001`, or `s-RFQ-001`. That tag does not use the real sequence. The editor says it is temporary
+- The next successful sync replaces those tags, oldest first, with the next real number (so `s-INV-001` can become `INV-042`) and rewrites paper-trail lines that contain the old number
+- Everyday sync uploads a row that exists only on this PC. It removes a local row only when the cloud recorded a newer delete. The first sync on a device copies cloud rows down before any upload
+- Photos, logos, and PDFs stay on the PC that saved them
+- Tests: `backend/tests/test_cloud_sync.py` and `backend/tests/test_provisional_numbers.py` passed. Frontend typecheck passed. API health on 127.0.0.1:8470 returned 200 and the UI on port 3470 returned 200 after the API restart. Sign-in was not clicked in the browser
+- Do not rebuild the installer unless asked. Do not bump 2.1.6. Do not point requests back at Supabase. The fast logout that skips the full table walk was discussed and not built
+- On project 31 (Gary - Silverlakes), wage 216 is gone and must be entered again. Wage 217 remains: commission R5,357.67 on 2026-11-23 for Ruan Farquhar, paper-trail entry 827. The supplier created the same day was removed by an earlier sync and must be created again. The Build It ledger remained
+
+### 2026-11-19
+
+**Hours:** not clocked  
+**Who:** Solo  
+**Shipped:** no version bump. App remains **v2.1.6**. Dev only.
+
+Cabinet Flow and Stone Flow share the jobcard cutting report. Notes are in [docs/CABINET_FLOW.md](docs/CABINET_FLOW.md) under Hand placement, 2026-11-19.
+
+- Optimization opens the cutting report as a popup. The in-page list, View Optimization, and Batch Optimize are gone
+- Left-click on a part face drags. Right-click close to an edge marks that edge. The coloured letter is drawn on the edge and repeated on the Edge instructions list
+- A turn that overlaps moves into open space on the same sheet. If no space is found, the part lifts in orange and a click sets it down. Escape puts it back. A part is not moved onto another sheet
+- Keep offcuts stay as they were during the drag and are measured again only when the part is set down
+- Right-click a face to add up to three rectangle, square, or circle cut-outs. One typed edge spacing calculates the opposite edge. Gaps between two or three blocks are typed. A circle asks for its center and radius. Cut-outs print on the report and save on `nest_plan`
+- Pricing is unchanged. Signed-in clicking in the browser was not done
+
+### 2026-11-17
+
+**Hours:** release cut  
+**Who:** Solo  
+**Branch:** `develop`  
+**Shipped:** **v2.1.6** `Flow-2.1.6-Portable.exe`
+
+- Budget vs Actual income section: headings and description-and-value lines for variance orders
+
+---
+
+### 2026-11-13
+
+**Hours:** release cut  
+**Who:** Solo  
+**Branch:** `develop`  
+**Shipped:** **v2.1.5** `Flow-2.1.5-Portable.exe`
+
+- Project groups and merge
+- Budget headings and sublines
+- Split expense as one trail line
+- Project costing profit as a rand amount
+- Staff loan export file name
+
+---
 
 ### 2026-10-08
 

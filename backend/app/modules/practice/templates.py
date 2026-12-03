@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from sqlalchemy import func, inspect, or_, text
 from sqlalchemy.orm import Session
 
 from app.config import DATA_DIR, ensure_data_dirs
@@ -16,7 +19,7 @@ from app.database import get_db
 from app.deps import get_active_profile, get_active_profile_id
 from app.models import UserProfile
 from app.modules.practice.flags import get_or_create_settings
-from app.modules.practice.models import PracticeDocument, PracticeTemplate
+from app.modules.practice.models import PracticeDocument, PracticeEntry, PracticeTemplate
 from app.modules.practice.schemas import (
     AddressCard,
     BrandingOut,
@@ -33,6 +36,24 @@ router = APIRouter()
 _ALLOWED_LOGO = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 _MAX_LOGO = 3 * 1024 * 1024
 _KINDS = ("quote", "invoice", "rfq")
+# Holding tag while this PC has not confirmed the cloud sequence.
+# s-INV-001 does not match the real INV-001 pattern, so it does not use that number.
+_PROVISIONAL_MARK = "s-"
+_PROVISIONAL = False
+
+
+def use_provisional_numbers(enabled: bool) -> None:
+    """Tests turn the holding tag on without reading this PC's cloud link."""
+    global _PROVISIONAL
+    _PROVISIONAL = bool(enabled)
+
+
+def _under_test() -> bool:
+    return bool(os.environ.get("PYTEST_CURRENT_TEST")) or "pytest" in sys.modules
+
+
+def is_provisional_number(number: str | None) -> bool:
+    return (number or "").strip().lower().startswith(_PROVISIONAL_MARK)
 
 
 def default_prefix(kind: str) -> str:
@@ -77,6 +98,101 @@ def extract_seq(number: str, prefix: str) -> int | None:
     return int(m.group(1))
 
 
+def extract_provisional_seq(number: str, prefix: str) -> int | None:
+    raw = (number or "").strip()
+    if not is_provisional_number(raw):
+        return None
+    return extract_seq(raw[len(_PROVISIONAL_MARK) :], prefix)
+
+
+def replace_number_token(value: str | None, old: str, new: str) -> str | None:
+    """Swap a document number without eating a longer number that only starts the same way."""
+    if value is None or not old or old not in value:
+        return value
+    return re.sub(re.escape(old) + r"(?!\d)", lambda _match: new, value)
+
+
+def _sync_state(db: Session) -> dict[str, str]:
+    bind = db.get_bind()
+    try:
+        ready = inspect(bind).has_table("flow_sync_state")
+    except Exception:
+        return {}
+    if not ready:
+        return {}
+    rows = db.execute(
+        text(
+            "SELECT key, value FROM flow_sync_state "
+            "WHERE key IN ('catchup_done', 'last_error', 'last_sync_at')"
+        )
+    ).all()
+    found: dict[str, str] = {}
+    for key, value in rows:
+        found[str(key)] = value if isinstance(value, str) else ""
+    return found
+
+
+def _link_is_live() -> bool:
+    try:
+        from app.cloud_link_store import load
+    except Exception:
+        return False
+    data = load()
+    return data.get("mode") == "cloud" and data.get("status") == "live"
+
+
+def _reserve_span(db: Session, kind: str) -> tuple[int, int] | None:
+    bind = db.get_bind()
+    try:
+        ready = inspect(bind).has_table("flow_sync_state")
+    except Exception:
+        return None
+    if not ready:
+        return None
+    rows = db.execute(
+        text(
+            "SELECT key, value FROM flow_sync_state WHERE key IN (:cursor, :end)"
+        ),
+        {"cursor": f"reserve:{kind}", "end": f"reserve:{kind}:end"},
+    ).all()
+    found: dict[str, str] = {}
+    for key, value in rows:
+        found[str(key)] = value if isinstance(value, str) else ""
+    try:
+        nxt = int(found.get(f"reserve:{kind}") or 0)
+        end = int(found.get(f"reserve:{kind}:end") or 0)
+    except ValueError:
+        return None
+    if nxt <= 0 or nxt >= end:
+        return None
+    return nxt, end
+
+
+def consume_reserved_number(db: Session, profile_id: int, kind: str) -> str | None:
+    """Use the next number in this PC's reserved block. The block itself is not extended here."""
+    span = _reserve_span(db, kind)
+    if span is None:
+        return None
+    nxt, _end = span
+    tmpl = get_or_create_template(db, profile_id, kind)
+    prefix = (tmpl.number_prefix or default_prefix(kind)).strip().upper() or default_prefix(kind)
+    width = int(tmpl.number_width or 3)
+    db.execute(
+        text("UPDATE flow_sync_state SET value = :value WHERE key = :key"),
+        {"value": str(nxt + 1), "key": f"reserve:{kind}"},
+    )
+    tmpl.number_next = max(int(tmpl.number_next or 1), nxt + 1)
+    tmpl.updated_at = datetime.utcnow()
+    return format_number(prefix, width, nxt)
+
+
+def sequence_needs_provisional(db: Session) -> bool:
+    """Tests turn the holding tag on. A live link reserves a real number instead."""
+    if _under_test():
+        return _PROVISIONAL
+    return False
+
+
 def peek_number(db: Session, profile_id: int, kind: str) -> str:
     tmpl = get_or_create_template(db, profile_id, kind)
     prefix = (tmpl.number_prefix or default_prefix(kind)).strip().upper() or default_prefix(kind)
@@ -95,13 +211,105 @@ def peek_number(db: Session, profile_id: int, kind: str) -> str:
     return format_number(prefix, width, max_n + 1)
 
 
-def take_number(db: Session, profile_id: int, kind: str) -> str:
+def assign_real_number(db: Session, profile_id: int, kind: str) -> str:
     tmpl = get_or_create_template(db, profile_id, kind)
     assigned = peek_number(db, profile_id, kind)
     seq = extract_seq(assigned, tmpl.number_prefix or default_prefix(kind)) or int(tmpl.number_next or 1)
     tmpl.number_next = seq + 1
     tmpl.updated_at = datetime.utcnow()
     return assigned
+
+
+def _take_provisional_number(db: Session, profile_id: int, kind: str) -> str:
+    """Local holding tag. The digits are not the real sequence and number_next stays put."""
+    tmpl = get_or_create_template(db, profile_id, kind)
+    prefix = (tmpl.number_prefix or default_prefix(kind)).strip().upper() or default_prefix(kind)
+    width = int(tmpl.number_width or 3)
+    rows = (
+        db.query(PracticeDocument.number)
+        .filter(PracticeDocument.user_profile_id == profile_id, PracticeDocument.kind == kind)
+        .all()
+    )
+    max_n = 0
+    for (num,) in rows:
+        seq = extract_provisional_seq(num or "", prefix)
+        if seq is not None:
+            max_n = max(max_n, seq)
+    return f"{_PROVISIONAL_MARK}{format_number(prefix, width, max_n + 1)}"
+
+
+def take_number(db: Session, profile_id: int, kind: str) -> str:
+    if _under_test():
+        if _PROVISIONAL:
+            return _take_provisional_number(db, profile_id, kind)
+        return assign_real_number(db, profile_id, kind)
+    if not _link_is_live():
+        return assign_real_number(db, profile_id, kind)
+    taken = consume_reserved_number(db, profile_id, kind)
+    if taken:
+        return taken
+    try:
+        from app.services.cloud_sync import reserve_now
+
+        reserve_now()
+    except Exception:
+        return _take_provisional_number(db, profile_id, kind)
+    taken = consume_reserved_number(db, profile_id, kind)
+    if taken:
+        return taken
+    return _take_provisional_number(db, profile_id, kind)
+
+
+def promote_provisional_documents(db: Session, issuer=None) -> int:
+    """Replace s- tags with the next real numbers. Caller commits so the change is uploaded."""
+    rows = (
+        db.query(PracticeDocument)
+        .filter(func.lower(PracticeDocument.number).like("s-%"))
+        .order_by(PracticeDocument.created_at.asc(), PracticeDocument.id.asc())
+        .all()
+    )
+    groups: dict[tuple[int, str], list[PracticeDocument]] = {}
+    for row in rows:
+        if row.kind not in _KINDS or not is_provisional_number(row.number):
+            continue
+        groups.setdefault((row.user_profile_id, row.kind), []).append(row)
+    if not groups:
+        return 0
+    try:
+        has_entries = inspect(db.get_bind()).has_table("practice_entries")
+    except Exception:
+        has_entries = False
+    count = 0
+    for (profile_id, kind), docs in groups.items():
+        for doc in docs:
+            old = doc.number
+            new = issuer(db, profile_id, kind) if issuer is not None else assign_real_number(db, profile_id, kind)
+            if not new or new == old or is_provisional_number(new):
+                continue
+            doc.number = new
+            doc.updated_at = datetime.utcnow()
+            if doc.title:
+                doc.title = replace_number_token(doc.title, old, new) or doc.title
+            if doc.notes:
+                doc.notes = replace_number_token(doc.notes, old, new)
+            if has_entries:
+                entries = (
+                    db.query(PracticeEntry)
+                    .filter(
+                        PracticeEntry.user_profile_id == profile_id,
+                        or_(
+                            PracticeEntry.title.contains(old),
+                            PracticeEntry.body.contains(old),
+                        ),
+                    )
+                    .all()
+                )
+                for entry in entries:
+                    entry.title = replace_number_token(entry.title, old, new) or entry.title
+                    if entry.body:
+                        entry.body = replace_number_token(entry.body, old, new)
+            count += 1
+    return count
 
 
 def _template_out(row: PracticeTemplate) -> TemplateOut:

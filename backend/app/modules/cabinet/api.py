@@ -8,10 +8,12 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.database import get_db
 from app.deps import get_active_profile_id
-from app.modules.cabinet.models import CabinetJob, CabinetJobLine
+from app.modules.cabinet.models import CabinetJob, CabinetJobLine, CabinetOptimizerSettings
+from app.modules.cabinet.nest_plan import clean_nest_plan, plan_out
 from app.modules.cabinet.pricing import CatalogProduct, PriceError, PriceLine, price_lines
 from app.modules.cabinet.schemas import (
     JobAssign,
@@ -20,10 +22,15 @@ from app.modules.cabinet.schemas import (
     JobLineOut,
     JobOut,
     JobUpdate,
+    NestPlan,
     LabourPreviewIn,
+    OptimizerSettingsIn,
+    OptimizerSettingsOut,
+    trim_side_mm,
     PricingIn,
     PricingLineIn,
     PricingOut,
+    PricingPieceOut,
     PricingRowOut,
 )
 from app.modules.cabinet.sheets import piece_count, sheet_count
@@ -328,6 +335,7 @@ def _line_out(line: CabinetJobLine, line_id: int | None = None) -> JobLineOut:
         width_mm=line.width_mm,
         source_product_id=line.source_product_id,
         detail=line.detail,
+        notes=(line.notes or "").strip() or None,
         bundle_path=line.bundle_path if isinstance(line.bundle_path, list) else None,
         unit_price=line.unit_price,
         vat_rate=line.vat_rate,
@@ -367,6 +375,7 @@ def _build_line(
         group_name=(product.category or "").strip() or None,
         length_mm=length,
         width_mm=width,
+        notes=(raw.notes or "").strip()[:1000] or None,
         unit_price=unit,
         vat_rate=rate,
         line_ex_vat=ex,
@@ -444,6 +453,7 @@ def _job_out(db: Session, profile_id: int, row: CabinetJob, client_name: str, va
         vat_enabled=vat_on,
         vat_rate=vat_rate if vat_on else Decimal("0"),
         lines=lines,
+        nest_plan=plan_out(row.nest_plan),
         ex_vat=ex,
         vat=vat,
         total=total,
@@ -599,6 +609,14 @@ def pricing_preview(
                 line_ex_vat=row.line_ex_vat,
                 vat_amount=row.vat_amount,
                 line_total=row.line_total,
+                pieces=[
+                    PricingPieceOut(
+                        quantity=piece.quantity,
+                        length_mm=piece.length_mm,
+                        width_mm=piece.width_mm,
+                    )
+                    for piece in row.pieces
+                ],
             )
             for row in rows
         ],
@@ -651,6 +669,21 @@ def update_job(
     return _present(db, profile_id, _load(db, profile_id, row.id))
 
 
+@router.put("/jobs/{job_id}/nest-plan", response_model=NestPlan)
+def save_nest_plan(
+    job_id: int,
+    body: NestPlan,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _load(db, profile_id, job_id)
+    cleaned = clean_nest_plan(body)
+    row.nest_plan = cleaned
+    flag_modified(row, "nest_plan")
+    db.commit()
+    return plan_out(cleaned)
+
+
 @router.post("/jobs/{job_id}/duplicate", response_model=JobOut, status_code=201)
 def duplicate_job(
     job_id: int,
@@ -664,6 +697,7 @@ def duplicate_job(
         party_id=source.party_id,
         project_id=source.project_id,
         job_reference=source.job_reference,
+        nest_plan=deepcopy(source.nest_plan) if isinstance(source.nest_plan, dict) else None,
     )
     for line in source.lines:
         copy.lines.append(
@@ -678,6 +712,7 @@ def duplicate_job(
                 width_mm=line.width_mm,
                 source_product_id=line.source_product_id,
                 detail=line.detail,
+                notes=line.notes,
                 bundle_path=deepcopy(line.bundle_path) if line.bundle_path else None,
                 unit_price=line.unit_price,
                 vat_rate=line.vat_rate,
@@ -701,3 +736,56 @@ def delete_job(
     db.delete(row)
     db.commit()
     return Response(status_code=204)
+
+
+def _optimizer_row(db: Session, profile_id: int) -> CabinetOptimizerSettings:
+    row = (
+        db.query(CabinetOptimizerSettings)
+        .filter(CabinetOptimizerSettings.user_profile_id == profile_id)
+        .first()
+    )
+    if row:
+        return row
+    row = CabinetOptimizerSettings(user_profile_id=profile_id)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _optimizer_out(row: CabinetOptimizerSettings) -> OptimizerSettingsOut:
+    stages = 2 if int(row.max_stages or 3) == 2 else 3
+    return OptimizerSettingsOut(
+        blade_mm=Decimal(row.blade_mm or 0),
+        trim_length_1_mm=trim_side_mm(row, "trim_length_1_mm"),
+        trim_length_2_mm=trim_side_mm(row, "trim_length_2_mm"),
+        trim_width_1_mm=trim_side_mm(row, "trim_width_1_mm"),
+        trim_width_2_mm=trim_side_mm(row, "trim_width_2_mm"),
+        max_stages=stages,
+    )
+
+
+@router.get("/optimizer-settings", response_model=OptimizerSettingsOut)
+def read_optimizer_settings(
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    return _optimizer_out(_optimizer_row(db, profile_id))
+
+
+@router.put("/optimizer-settings", response_model=OptimizerSettingsOut)
+def save_optimizer_settings(
+    body: OptimizerSettingsIn,
+    db: Session = Depends(get_db),
+    profile_id: int = Depends(get_active_profile_id),
+):
+    row = _optimizer_row(db, profile_id)
+    row.blade_mm = Decimal(body.blade_mm).quantize(Decimal("0.1"))
+    row.trim_length_1_mm = Decimal(body.trim_length_1_mm).quantize(Decimal("0.1"))
+    row.trim_length_2_mm = Decimal(body.trim_length_2_mm).quantize(Decimal("0.1"))
+    row.trim_width_1_mm = Decimal(body.trim_width_1_mm).quantize(Decimal("0.1"))
+    row.trim_width_2_mm = Decimal(body.trim_width_2_mm).quantize(Decimal("0.1"))
+    row.max_stages = 2 if body.max_stages == 2 else 3
+    db.commit()
+    db.refresh(row)
+    return _optimizer_out(row)

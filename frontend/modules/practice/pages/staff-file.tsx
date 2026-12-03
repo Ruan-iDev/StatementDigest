@@ -6,12 +6,74 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { formatDate, formatMoney } from "@/lib/utils";
 import { formatWageDays, staffWagePeriodLabel } from "@/modules/practice/lib/types";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { practiceApi } from "@/modules/practice/lib/api";
+import { usePdfPreview } from "@/components/pdf-preview-provider";
 import { StaffFormModal } from "@/modules/practice/pages/staff-form";
-import { StaffLoanModal } from "@/modules/practice/pages/staff-loan";
+import { StaffHrNotes } from "@/modules/practice/pages/staff-hr-notes";
+import { StaffLoanRecordModal } from "@/modules/practice/pages/staff-loan-record";
 import type { PracticeStaff, PracticeWage, StaffLoan, StaffStatement, StaffWrite } from "@/modules/practice/lib/types";
+
+const EXPORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+const projectBadgeClass =
+  "inline-flex items-center rounded-md border border-indigo-400/70 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-indigo-800 dark:text-indigo-300";
+
+function statementExportName(staffName: string, kind: "statement" | "refunds" | "wages" = "statement"): string {
+  const person = staffName.trim() || "Staff";
+  const today = new Date();
+  const stamp = `${today.getDate()} ${EXPORT_MONTHS[today.getMonth()]} ${today.getFullYear()}`;
+  const prefix =
+    kind === "refunds" ? "Staff refunds" : kind === "wages" ? "Staff wages" : "Staff statement";
+  return `${prefix}: ${person} - ${stamp}`;
+}
+
+function RfBadge() {
+  return (
+    <Badge
+      variant="outline"
+      className="font-bold tracking-wide border-[hsl(var(--neon-magenta)/0.55)] bg-[hsl(var(--neon-magenta)/0.16)] text-[hsl(var(--neon-magenta))]"
+    >
+      RF
+    </Badge>
+  );
+}
+
+function ProjectBadge({ name }: { name: string }) {
+  return <span className={projectBadgeClass}>{name}</span>;
+}
+
+function PayBadge({ paid, paidOn }: { paid: boolean; paidOn?: string | null }) {
+  return (
+    <Badge
+      variant={paid ? "success" : "info"}
+      className="font-bold"
+      title={paid ? (paidOn ? `Paid on ${formatDate(paidOn)}` : "Paid") : "Unpaid"}
+    >
+      {paid ? "Paid" : "Unpaid"}
+    </Badge>
+  );
+}
+
+function RefundMarks({
+  projectName,
+  paid,
+  paidOn,
+}: {
+  projectName?: string | null;
+  paid: boolean;
+  paidOn?: string | null;
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <RfBadge />
+      <ProjectBadge name={projectName || "Project"} />
+      <PayBadge paid={paid} paidOn={paidOn} />
+    </span>
+  );
+}
 
 function moneyNum(value: string | number | null | undefined): number {
   const n = Number(value);
@@ -42,7 +104,6 @@ function wageDetail(w: PracticeWage): string {
     w.kind !== "commission" && w.kind !== "absence" && (w.deductions || []).length
       ? `less ${(w.deductions || []).map((d) => d.description).join(", ")}`
       : null,
-    w.is_refund ? (w.refund_paid ? "Refund · paid" : "Refund") : null,
     w.kind !== "commission" && w.kind !== "absence" ? w.notes || null : null,
   ]
     .filter(Boolean)
@@ -58,7 +119,21 @@ type StatementLine = {
   href: string | null;
   wage: number | null;
   loan: number | null;
+  refund: boolean;
+  refundPaid: boolean;
+  refundPaidOn: string | null;
+  projectName: string | null;
 };
+
+function wageTitle(w: PracticeWage): string {
+  if (w.is_refund) {
+    if (w.kind === "commission") return "Commission";
+    if (w.kind === "absence") return "Absence";
+    return "Wages";
+  }
+  const prefix = w.kind === "commission" ? "Commission · " : w.kind === "absence" ? "Absence · " : "";
+  return `${prefix}${w.project_name || "Project"}`;
+}
 
 function statementLines(wages: PracticeWage[], loans: StaffLoan[]): StatementLine[] {
   const lines: StatementLine[] = [
@@ -66,23 +141,29 @@ function statementLines(wages: PracticeWage[], loans: StaffLoan[]): StatementLin
       key: `wage-${w.id}`,
       date: w.occurred_on,
       sort: `${w.occurred_on || "0000-00-00"}-0-${String(w.id).padStart(8, "0")}`,
-      title: `${w.kind === "commission" ? "Commission · " : w.kind === "absence" ? "Absence · " : ""}${
-        w.project_name || "Project"
-      }`,
+      title: wageTitle(w),
       detail: wageDetail(w),
       href: `/practice/file?id=${w.project_id}`,
       wage: moneyNum(w.amount),
       loan: null,
+      refund: Boolean(w.is_refund),
+      refundPaid: Boolean(w.refund_paid),
+      refundPaidOn: w.refund_paid_on || null,
+      projectName: w.project_name || "Project",
     })),
     ...loans.map((loan) => ({
       key: `loan-${loan.id}`,
       date: loan.occurred_on,
       sort: `${loan.occurred_on || "0000-00-00"}-1-${String(loan.id).padStart(8, "0")}`,
-      title: "Staff loan",
+      title: loan.direction === "in" ? "Loan repaid" : "Staff loan",
       detail: loan.notes || "",
       href: null,
       wage: null,
-      loan: moneyNum(loan.amount),
+      loan: loan.direction === "in" ? -moneyNum(loan.amount) : moneyNum(loan.amount),
+      refund: false,
+      refundPaid: false,
+      refundPaidOn: null,
+      projectName: null,
     })),
   ];
   lines.sort((a, b) => a.sort.localeCompare(b.sort));
@@ -97,6 +178,8 @@ export function PracticeStaffFilePage() {
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [loanOpen, setLoanOpen] = useState(false);
+  const [exporting, setExporting] = useState<null | "statement" | "refunds" | "wages">(null);
+  const { openPdf } = usePdfPreview();
 
   const validId = Number.isFinite(id) && id > 0;
 
@@ -125,6 +208,31 @@ export function PracticeStaffFilePage() {
       });
     };
   }, [id, validId]);
+
+  async function exportStatement(kind: "statement" | "refunds" | "wages") {
+    if (!data || exporting) return;
+    setExporting(kind);
+    try {
+      setError(null);
+      const blob =
+        kind === "refunds"
+          ? await practiceApi.staff.refundsPdf(data.staff.id)
+          : kind === "wages"
+            ? await practiceApi.staff.wagesPdf(data.staff.id)
+            : await practiceApi.staff.statementPdf(data.staff.id);
+      await openPdf(blob, statementExportName(data.staff.name, kind));
+    } catch (e: unknown) {
+      const fallback =
+        kind === "refunds"
+          ? "Could not export refunds"
+          : kind === "wages"
+            ? "Could not export wages"
+            : "Could not export this staff statement";
+      setError(e instanceof Error ? e.message : fallback);
+    } finally {
+      setExporting(null);
+    }
+  }
 
   async function save(body: StaffWrite, photo?: File | null) {
     if (!data) return;
@@ -184,6 +292,40 @@ export function PracticeStaffFilePage() {
           </div>
           {staff && (
             <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!data || exporting !== null}
+                onClick={() => void exportStatement("statement")}
+              >
+                {exporting === "statement" ? "Opening…" : "Export PDF"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!data || exporting !== null}
+                onClick={() => void exportStatement("statement")}
+              >
+                {exporting === "statement" ? "Opening…" : "Print"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                title="Refunds from day one to today"
+                disabled={!data || exporting !== null}
+                onClick={() => void exportStatement("refunds")}
+              >
+                {exporting === "refunds" ? "Opening…" : "Refunds"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                title="Wages from day one to today"
+                disabled={!data || exporting !== null}
+                onClick={() => void exportStatement("wages")}
+              >
+                {exporting === "wages" ? "Opening…" : "Wages"}
+              </Button>
               <Button type="button" variant="outline" onClick={() => setLoanOpen(true)}>
                 Staff loan
               </Button>
@@ -196,6 +338,8 @@ export function PracticeStaffFilePage() {
       </header>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
+
+      <StaffHrNotes staffId={id} />
 
       <Card className="section-panel neon-cyan border-2">
         <CardHeader>
@@ -213,8 +357,8 @@ export function PracticeStaffFilePage() {
         <CardHeader>
           <CardTitle>Refunds</CardTitle>
           <CardDescription>
-            Expenses, wages, and traveling marked Refund on a project file. Paid lines are struck
-            through.
+            Expenses, wages, and traveling marked Refund on a project file. Each line is labeled RF,
+            the project, and Paid or Unpaid.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -253,19 +397,17 @@ export function PracticeStaffFilePage() {
                     className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-transparent px-1 py-2 text-sm hover:border-[hsl(var(--neon-magenta)/0.45)]"
                   >
                     <span className="min-w-0">
-                      <span className={row.refund_paid ? "font-medium text-muted-foreground line-through" : "font-medium"}>
-                        {row.label}
-                      </span>
+                      <RefundMarks
+                        projectName={row.project_name}
+                        paid={row.refund_paid}
+                        paidOn={row.refund_paid_on}
+                      />
+                      <span className="mt-1 block font-medium">{row.label}</span>
                       <span className="block text-[11px] text-muted-foreground">
                         {[
                           kindLabel(row.source),
-                          row.project_name || "Project",
                           row.occurred_on ? formatDate(row.occurred_on) : null,
-                          row.refund_paid
-                            ? row.refund_paid_on
-                              ? `Paid ${formatDate(row.refund_paid_on)}`
-                              : "Paid"
-                            : "Outstanding",
+                          row.refund_paid && row.refund_paid_on ? `Paid on ${formatDate(row.refund_paid_on)}` : null,
                         ]
                           .filter(Boolean)
                           .join(" · ")}
@@ -332,7 +474,7 @@ export function PracticeStaffFilePage() {
           <CardTitle>Wages paid</CardTitle>
           <CardDescription>
             Oldest at the top. Wages stay in the Wages column. Staff loans stay in their own column
-            and are not wages. Open a project to see the paper trail.
+            and are not wages. A repayment reduces that column. Open a project to see the paper trail.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -366,7 +508,22 @@ export function PracticeStaffFilePage() {
                           {line.date ? formatDate(line.date) : "No date"}
                         </td>
                         <td className="min-w-0 px-1 py-2 align-top">
-                          {line.href ? (
+                          {line.refund && (
+                            <span className="mb-1 flex flex-wrap items-center gap-1.5">
+                              <RfBadge />
+                              {line.href ? (
+                                <Link href={line.href} className={projectBadgeClass}>
+                                  {line.projectName || "Project"}
+                                </Link>
+                              ) : (
+                                <ProjectBadge name={line.projectName || "Project"} />
+                              )}
+                              <PayBadge paid={line.refundPaid} paidOn={line.refundPaidOn} />
+                            </span>
+                          )}
+                          {line.refund ? (
+                            <span className="font-medium">{line.title}</span>
+                          ) : line.href ? (
                             <Link href={line.href} className="font-medium hover:underline">
                               {line.title}
                             </Link>
@@ -375,6 +532,11 @@ export function PracticeStaffFilePage() {
                           )}
                           {line.detail && (
                             <span className="block text-[11px] text-muted-foreground">{line.detail}</span>
+                          )}
+                          {line.refund && line.refundPaidOn && (
+                            <span className="block text-[11px] text-muted-foreground">
+                              Paid on {formatDate(line.refundPaidOn)}
+                            </span>
                           )}
                         </td>
                         <td className="whitespace-nowrap px-1 py-2 text-right align-top font-semibold tabular-nums">
@@ -410,10 +572,10 @@ export function PracticeStaffFilePage() {
         <StaffFormModal open={editOpen} initial={staff} onClose={() => setEditOpen(false)} onSave={save} />
       )}
       {staff && (
-        <StaffLoanModal
+        <StaffLoanRecordModal
           open={loanOpen}
-          staffId={staff.id}
-          staffName={staff.name}
+          initialStaffId={staff.id}
+          initialStaffName={staff.name}
           onClose={() => setLoanOpen(false)}
           onChanged={() => {
             load().catch((e: unknown) =>

@@ -9,6 +9,17 @@ const PROFILE_STORAGE_KEY = "ledgerflow-active-profile-id";
 const AUTH_TOKEN_KEY = "ledgerflow-auth-token";
 const GUEST_FLAG_KEY = "ledgerflow-guest";
 
+let mobileDevice = false;
+
+/** Phone screens send this so the API uses the database session the computer approved. */
+export function setMobileDevice(on: boolean) {
+  mobileDevice = on;
+}
+
+export function mobileDeviceHeader(): Record<string, string> {
+  return mobileDevice ? { "X-Flow-Device": "mobile" } : {};
+}
+
 /** Active workspace id sent as X-Profile-Id on every API call. */
 export function getStoredProfileId(): number | null {
   if (typeof window === "undefined") return null;
@@ -41,6 +52,7 @@ export function setAuthToken(token: string | null, opts?: { guest?: boolean }) {
     localStorage.removeItem(AUTH_TOKEN_KEY);
     sessionStorage.removeItem(AUTH_TOKEN_KEY);
     sessionStorage.removeItem(GUEST_FLAG_KEY);
+    window.dispatchEvent(new Event("flow-signed-out"));
     return;
   }
   if (opts?.guest) {
@@ -69,6 +81,7 @@ function authHeaders(extra?: HeadersInit, opts?: { json?: boolean }): HeadersIni
     ...(opts?.json !== false ? { "Content-Type": "application/json" } : {}),
     ...(profileId != null ? { "X-Profile-Id": String(profileId) } : {}),
     ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+    ...(mobileDevice ? { "X-Flow-Device": "mobile" } : {}),
     ...extra,
   };
 }
@@ -122,13 +135,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export { request as apiRequest };
 
 /**
- * Authenticated binary download (PDFs, etc.).
- * window.open(url) cannot send Authorization headers — always use this for exports.
+ * Authenticated binary fetch (PDFs, backups).
+ * window.open(url) cannot send Authorization headers.
  */
-async function downloadAuthenticated(
-  path: string,
-  fallbackFilename: string
-): Promise<void> {
+async function fetchAuthenticated(path: string): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -155,7 +165,25 @@ async function downloadAuthenticated(
     }
     throw new ApiError(res.status, typeof detail === "string" ? detail : JSON.stringify(detail));
   }
+  return res;
+}
 
+export async function fetchAuthenticatedBlob(path: string): Promise<Blob> {
+  const res = await fetchAuthenticated(path);
+  return res.blob();
+}
+
+export type PdfPreviewResult = {
+  landscape: boolean;
+  pages: { index: number; data_url: string }[];
+};
+
+/** Authenticated file download. Print and Export PDF use the in-app preview instead. */
+async function downloadAuthenticated(
+  path: string,
+  fallbackFilename: string
+): Promise<void> {
+  const res = await fetchAuthenticated(path);
   const blob = await res.blob();
   let filename = fallbackFilename;
   const cd = res.headers.get("Content-Disposition") || "";
@@ -456,6 +484,31 @@ export type LocalDataOpenResult = {
   message: string;
 };
 
+export type CloudOrganization = {
+  slug: string;
+  name: string;
+};
+
+export type CloudLinkStatus = {
+  configured: boolean;
+  mode: "local" | "cloud" | string;
+  status: "idle" | "approved" | "provisioning" | "joining" | "live" | "error" | string;
+  redirect_uri: string;
+  approved_at?: string | null;
+  phase?: string;
+  detail?: string;
+  error?: string | null;
+  live?: boolean;
+  needs_organization?: boolean;
+  organizations?: CloudOrganization[];
+  pending_changes?: number;
+  held_changes?: number;
+  last_sync_at?: string | null;
+  sync_error?: string | null;
+  syncing?: boolean;
+  catchup_done?: boolean;
+};
+
 export type ProfileType = "individual" | "business";
 
 export type UserProfile = {
@@ -537,6 +590,13 @@ export type LicenseStatus = {
 
 export const api = {
   health: () => request<{ status: string }>("/health"),
+  /** Rasterise a PDF into the same page preview quotes and invoices use. */
+  pdfPreview: (file: Blob) => {
+    const pdf = file.type === "application/pdf" ? file : new Blob([file], { type: "application/pdf" });
+    const body = new FormData();
+    body.append("file", pdf, "document.pdf");
+    return request<PdfPreviewResult>("/pdf-preview", { method: "POST", body });
+  },
   license: {
     status: () => request<LicenseStatus>("/license/status"),
     activate: (key: string) =>
@@ -572,6 +632,29 @@ export const api = {
         message: string;
         is_guest?: boolean;
       }>("/auth/login", { method: "POST", body: JSON.stringify(body) }),
+    biometricRegisterOptions: (origin: string) =>
+      request<Record<string, unknown>>("/auth/webauthn/register/options", {
+        method: "POST",
+        body: JSON.stringify({ origin }),
+      }),
+    biometricRegisterVerify: (credential: Record<string, unknown>) =>
+      request<{ credential_id: string; username: string }>("/auth/webauthn/register/verify", {
+        method: "POST",
+        body: JSON.stringify({ credential }),
+      }),
+    biometricLoginOptions: (body: { origin: string; username: string }) =>
+      request<Record<string, unknown>>("/auth/webauthn/login/options", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    biometricLoginVerify: (credential: Record<string, unknown>) =>
+      request<{
+        token: string;
+        username: string;
+        user_id: number;
+        message: string;
+        is_guest?: boolean;
+      }>("/auth/webauthn/login/verify", { method: "POST", body: JSON.stringify({ credential }) }),
     guest: () =>
       request<{
         token: string;
@@ -720,6 +803,44 @@ export const api = {
         body: fd,
       });
     },
+  },
+  cloudLink: {
+    get: () => request<CloudLinkStatus>("/cloud-link"),
+    setMode: (mode: "local" | "cloud") =>
+      request<CloudLinkStatus>("/cloud-link/mode", {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      }),
+    start: (purpose: "create" | "join" = "create") =>
+      request<{ authorize_url: string }>("/cloud-link/start", {
+        method: "POST",
+        body: JSON.stringify({ purpose }),
+      }),
+    prepare: (organization_slug?: string) =>
+      request<CloudLinkStatus>("/cloud-link/prepare", {
+        method: "POST",
+        body: JSON.stringify(organization_slug ? { organization_slug } : {}),
+      }),
+    join: () =>
+      request<CloudLinkStatus>("/cloud-link/join", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    sync: () =>
+      request<CloudLinkStatus>("/cloud-link/sync", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    reserve: () =>
+      request<CloudLinkStatus>("/cloud-link/reserve", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    chooseHeld: (choice: "mine" | "cloud") =>
+      request<CloudLinkStatus>("/cloud-link/held", {
+        method: "POST",
+        body: JSON.stringify({ choice }),
+      }),
   },
   ledgers: {
     list: (includeArchived = false) =>
@@ -898,8 +1019,8 @@ export const api = {
       );
     },
     /**
-     * Download P&amp;L PDF (portrait A4 matrix) with auth headers.
-     * Prefer fy_start_year so the PDF matches the on-screen financial year.
+     * P&L PDF bytes for the in-app preview. Prefer fy_start_year so it matches
+     * the on-screen financial year.
      */
     downloadPlPdf: async (
       params: {
@@ -920,33 +1041,13 @@ export const api = {
       if (params.date_from) q.set("date_from", params.date_from);
       if (params.date_to) q.set("date_to", params.date_to);
       if (params.months) q.set("months", params.months);
-      const slug =
-        params.report_type === "turnover"
-          ? "Turnover"
-          : params.report_type === "expenses"
-            ? "Expense_Summary"
-            : params.report_type === "budget"
-              ? "Budget_vs_Actual"
-              : params.report_type === "cashflow"
-                ? "Cashflow"
-                : params.fy_start_year != null && !params.months
-                  ? `PL_FY${params.fy_start_year}`
-                  : "Report";
-      const label =
-        params.fy_start_year != null && !params.months
-          ? slug
-          : `${slug}_${params.date_from || "from"}_${params.date_to || "to"}`;
-      await downloadAuthenticated(`/reports/pl/pdf?${q}`, `${label}.pdf`);
+      return fetchAuthenticatedBlob(`/reports/pl/pdf?${q}`);
     },
-    /** Landscape monthly overview chart PDF (Income · Spending · Budget). */
+    /** Landscape monthly overview PDF bytes (Income · Spending · Budget). */
     downloadMonthlyOverviewPdf: async (params: { fy_start_year?: number | string } = {}) => {
       const q = new URLSearchParams();
       if (params.fy_start_year != null) q.set("fy_start_year", String(params.fy_start_year));
-      const label = params.fy_start_year != null ? `FY${params.fy_start_year}` : "current";
-      await downloadAuthenticated(
-        `/reports/monthly-comparison/pdf?${q}`,
-        `Monthly_Overview_${label}.pdf`
-      );
+      return fetchAuthenticatedBlob(`/reports/monthly-comparison/pdf?${q}`);
     },
   },
 };

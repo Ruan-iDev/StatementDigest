@@ -10,14 +10,17 @@ from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.modules.practice.schemas import WorkflowReportOut
+from app.services.letterhead import PdfLetterhead
 from app.services.money import to_decimal
+from app.services.pdf_report import _letterhead_flowables
 
 INK = colors.HexColor("#1a1a1a")
 META = colors.HexColor("#333333")
 RULE = colors.HexColor("#bdbdbd")
+LOSS = colors.HexColor("#dc2626")
 _LANDSCAPE = landscape(A4)
 _MARGIN_X = 10 * mm
 _MARGIN_Y = 10 * mm
@@ -27,6 +30,22 @@ _MIN_AMOUNT_W = 26 * mm
 
 def _esc(value: object) -> str:
     return str(value or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _invoice_pay_word(row) -> str:
+    """Screen labels for an invoice. Other report lines keep their stored status."""
+    if getattr(row, "kind", None) != "invoice":
+        return ""
+    status = (getattr(row, "status", None) or "").strip()
+    if status == "void":
+        return "Cancelled"
+    paid = to_decimal(getattr(row, "amount_paid", 0) or 0)
+    balance = to_decimal(getattr(row, "balance", 0) or 0)
+    if paid > Decimal("0.004") and balance > Decimal("0.004"):
+        return "Partial Paid"
+    if status == "paid" or (paid > Decimal("0.004") and balance <= Decimal("0.004")):
+        return "Paid"
+    return "Unpaid"
 
 
 def _money(value, currency: str, *, blank_zero: bool = False) -> str:
@@ -51,6 +70,13 @@ def _styles(size: float = 8):
         "strong": ParagraphStyle("wfStrong", parent=base, fontName="Helvetica-Bold"),
         "strong_r": ParagraphStyle(
             "wfStrongR", parent=base, fontName="Helvetica-Bold", alignment=TA_RIGHT
+        ),
+        "loss_r": ParagraphStyle(
+            "wfLossR",
+            parent=base,
+            fontName="Helvetica-Bold",
+            alignment=TA_RIGHT,
+            textColor=LOSS,
         ),
         "section": ParagraphStyle(
             "wfSection", fontName="Helvetica-Bold", fontSize=size, leading=size + 2, textColor=INK
@@ -93,7 +119,26 @@ def _heading(story: list, title: str, meta: str, styles: dict) -> None:
     story.append(Spacer(1, 4 * mm))
 
 
-def _table(data: list[list], widths: list[float], spans: list[tuple[int, int]] | None = None) -> Table:
+def _apply_letterhead(story: list, pagesize: tuple[float, float], letterhead: PdfLetterhead | None) -> None:
+    if not letterhead:
+        return
+    story.extend(_letterhead_flowables(letterhead, pagesize[0] - 2 * _MARGIN_X))
+
+
+def _meta_line(company: str | None, letterhead: PdfLetterhead | None, *parts: str | None) -> str:
+    bits: list[str] = []
+    if company and letterhead is None:
+        bits.append(company)
+    bits.extend(part for part in parts if part)
+    return " · ".join(bits)
+
+
+def _table(
+    data: list[list],
+    widths: list[float],
+    spans: list[tuple[int, int]] | None = None,
+    loss_cells: list[tuple[int, int]] | None = None,
+) -> Table:
     style = [
         ("BACKGROUND", (0, 0), (-1, -1), colors.white),
         ("TEXTCOLOR", (0, 0), (-1, -1), INK),
@@ -115,7 +160,9 @@ def _table(data: list[list], widths: list[float], spans: list[tuple[int, int]] |
         style.append(("FONTNAME", (0, row), (-1, row), "Helvetica-Bold"))
         style.append(("ALIGN", (0, row), (-1, row), "LEFT"))
         style.append(("LINEABOVE", (0, row), (-1, row), 0.4, INK))
-    table = Table(data, colWidths=widths, repeatRows=1)
+    for col, row in loss_cells or []:
+        style.append(("TEXTCOLOR", (col, row), (col, row), LOSS))
+    table = Table(data, colWidths=widths, repeatRows=1, splitByRow=1, splitInRow=0)
     table.setStyle(TableStyle(style))
     return table
 
@@ -136,7 +183,10 @@ def _line_table(rows, currency: str, styles: dict) -> Table | None:
         title = row.number or row.title
         if row.number and row.title:
             title = f"{row.number} · {row.title}"
-        if row.status:
+        pay_word = _invoice_pay_word(row)
+        if pay_word:
+            title = f"{title} · {pay_word}"
+        elif row.status:
             title = f"{title} · {row.status}"
         data.append([
             Paragraph(_esc(row.occurred_on.isoformat() if row.occurred_on else "—"), styles["cell"]),
@@ -148,13 +198,16 @@ def _line_table(rows, currency: str, styles: dict) -> Table | None:
     return _table(data, widths)
 
 
-def _workflow_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
+def _workflow_pdf(
+    report: WorkflowReportOut, company: str | None, letterhead: PdfLetterhead | None = None
+) -> bytes:
     styles = _styles()
     buf = io.BytesIO()
     title = f"Work Flow · {report.primary_label}"
     doc = _doc(buf, A4, title)
     story: list = []
-    meta = " · ".join(p for p in (company, report.primary_label, report.currency) if p)
+    _apply_letterhead(story, A4, letterhead)
+    meta = _meta_line(company, letterhead, report.primary_label, report.currency)
     _heading(story, "Work Flow reports", meta, styles)
     totals = [
         ("Quotes", report.totals.quotes),
@@ -175,7 +228,7 @@ def _workflow_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
         ("Expenses", report.expenses),
         ("Salaries", report.wages),
     ):
-        story.append(Spacer(1, 5 * mm))
+        story.append(CondPageBreak(32 * mm))
         story.append(Paragraph(_esc(f"{label} · {len(rows)}"), styles["section"]))
         story.append(Spacer(1, 1.5 * mm))
         table = _line_table(rows, report.currency, styles)
@@ -187,19 +240,23 @@ def _workflow_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
     return buf.getvalue()
 
 
-def _ledgers_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
+def _ledgers_pdf(
+    report: WorkflowReportOut, company: str | None, letterhead: PdfLetterhead | None = None
+) -> bytes:
     styles = _styles()
     buf = io.BytesIO()
     title = f"Ledgers · {report.primary_label}"
     doc = _doc(buf, A4, title)
     story: list = []
-    meta = " · ".join(p for p in (company, report.primary_label, report.currency) if p)
+    _apply_letterhead(story, A4, letterhead)
+    meta = _meta_line(company, letterhead, report.primary_label, report.currency)
     _heading(story, "Work Flow ledgers", meta, styles)
     usable = A4[0] - 2 * _MARGIN_X
     widths = [usable * 0.6, usable * 0.15, usable * 0.25]
 
     def block(label: str, kind: str) -> None:
         rows = [row for row in report.ledgers if (row.type == "income") == (kind == "income")]
+        story.append(CondPageBreak(32 * mm))
         story.append(Paragraph(_esc(label), styles["section"]))
         story.append(Spacer(1, 1.5 * mm))
         if not rows:
@@ -251,12 +308,15 @@ def _matrix_pdf(
     total_income,
     total_expenses,
     total_net,
+    letterhead: PdfLetterhead | None = None,
+    mark_negative_net: bool = False,
 ) -> bytes:
     styles = _styles(7 if widths and widths[-1] <= _MIN_AMOUNT_W + 0.5 else 8)
     buf = io.BytesIO()
     doc = _doc(buf, pagesize, title)
     story: list = []
-    _heading(story, title, " · ".join(p for p in (company, meta, report.currency) if p), styles)
+    _apply_letterhead(story, pagesize, letterhead)
+    _heading(story, title, _meta_line(company, letterhead, meta, report.currency), styles)
     currency = report.currency
     head = [Paragraph("Ledger", styles["head_l"])] + [Paragraph(_esc(name), styles["head"]) for name in headers]
     data = [head]
@@ -284,17 +344,26 @@ def _matrix_pdf(
     add_rows(income_rows, income_totals, total_income, "Total income")
     add_section("Expenses")
     add_rows(expense_rows, expense_totals, total_expenses, "Total expenses")
-    data.append(
-        [Paragraph("Net", styles["strong"])]
-        + [Paragraph(_esc(_money(amount, currency)), styles["strong_r"]) for amount in net_totals]
-        + [Paragraph(_esc(_money(total_net, currency)), styles["strong_r"])]
-    )
-    story.append(_table(data, widths, spans))
+    net_row = len(data)
+    net_amounts = list(net_totals) + [total_net]
+    loss_cells: list[tuple[int, int]] = []
+    net_cells = [Paragraph("Net", styles["strong"])]
+    for col, amount in enumerate(net_amounts, start=1):
+        loss = mark_negative_net and to_decimal(amount or 0) < 0
+        if loss:
+            loss_cells.append((col, net_row))
+        net_cells.append(
+            Paragraph(_esc(_money(amount, currency)), styles["loss_r"] if loss else styles["strong_r"])
+        )
+    data.append(net_cells)
+    story.append(_table(data, widths, spans, loss_cells))
     doc.build(story)
     return buf.getvalue()
 
 
-def _projects_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
+def _projects_pdf(
+    report: WorkflowReportOut, company: str | None, letterhead: PdfLetterhead | None = None
+) -> bytes:
     matrix = report.project_pl
     headers = [col.name for col in matrix.projects] + ["Total"]
     page_w, page_h, widths = project_sheet_size(len(headers))
@@ -306,6 +375,7 @@ def _projects_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
         headers=headers,
         pagesize=(page_w, page_h),
         widths=widths,
+        letterhead=letterhead,
         income_rows=matrix.income_rows,
         expense_rows=matrix.expense_rows,
         income_totals=matrix.income_totals,
@@ -317,7 +387,9 @@ def _projects_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
     )
 
 
-def _pl_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
+def _pl_pdf(
+    report: WorkflowReportOut, company: str | None, letterhead: PdfLetterhead | None = None
+) -> bytes:
     matrix = report.month_pl
     headers = [col.month_name for col in matrix.months] + ["Total"]
     page_w, page_h = _LANDSCAPE
@@ -341,16 +413,71 @@ def _pl_pdf(report: WorkflowReportOut, company: str | None) -> bytes:
         total_income=matrix.total_income,
         total_expenses=matrix.total_expenses,
         total_net=matrix.net_result,
+        letterhead=letterhead,
+        mark_negative_net=True,
     )
 
 
-def workflow_report_pdf(report: WorkflowReportOut, view: str, company: str | None = None) -> bytes:
+def _suppliers_pdf(
+    report: WorkflowReportOut, company: str | None, letterhead: PdfLetterhead | None = None
+) -> bytes:
+    matrix = report.supplier_spend
+    headers = [col.month_name for col in matrix.months] + ["Total"]
+    page_w, page_h = _LANDSCAPE
+    usable = page_w - 2 * _MARGIN_X
+    count = max(len(headers), 1)
+    amount_w = (usable - _NAME_W) / count
+    widths = [_NAME_W] + [amount_w] * count
+    styles = _styles(7 if amount_w <= _MIN_AMOUNT_W + 0.5 else 8)
+    buf = io.BytesIO()
+    title = f"By vendor · {report.primary_label}"
+    doc = _doc(buf, _LANDSCAPE, title)
+    story: list = []
+    _apply_letterhead(story, _LANDSCAPE, letterhead)
+    _heading(story, title, _meta_line(company, letterhead, report.primary_label, report.currency), styles)
+    currency = report.currency
+    head = [Paragraph("Vendor", styles["head_l"])] + [
+        Paragraph(_esc(name), styles["head"]) for name in headers
+    ]
+    data = [head]
+    if not matrix.rows:
+        spans = [(1, len(headers))]
+        data.append([Paragraph("No vendor spend in this year.", styles["cell"])] + [""] * len(headers))
+    else:
+        spans = []
+        for row in matrix.rows:
+            data.append(
+                [Paragraph(_esc(row.supplier_name), styles["cell"])]
+                + [
+                    Paragraph(_esc(_money(amount, currency, blank_zero=True)), styles["cell_r"])
+                    for amount in row.amounts
+                ]
+                + [Paragraph(_esc(_money(row.total, currency)), styles["strong_r"])]
+            )
+    data.append(
+        [Paragraph("Total", styles["strong"])]
+        + [Paragraph(_esc(_money(amount, currency)), styles["strong_r"]) for amount in matrix.month_totals]
+        + [Paragraph(_esc(_money(matrix.total, currency)), styles["strong_r"])]
+    )
+    story.append(_table(data, widths, spans))
+    doc.build(story)
+    return buf.getvalue()
+
+
+def workflow_report_pdf(
+    report: WorkflowReportOut,
+    view: str,
+    company: str | None = None,
+    letterhead: PdfLetterhead | None = None,
+) -> bytes:
     if view == "projects":
-        return _projects_pdf(report, company)
+        return _projects_pdf(report, company, letterhead)
     if view == "pl":
-        return _pl_pdf(report, company)
+        return _pl_pdf(report, company, letterhead)
+    if view == "suppliers":
+        return _suppliers_pdf(report, company, letterhead)
     if view == "ledgers":
-        return _ledgers_pdf(report, company)
+        return _ledgers_pdf(report, company, letterhead)
     if view == "workflow":
-        return _workflow_pdf(report, company)
+        return _workflow_pdf(report, company, letterhead)
     raise ValueError(view)

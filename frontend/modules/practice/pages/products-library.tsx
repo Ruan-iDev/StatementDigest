@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { ArrowLeft, Package, Ruler, Square, Trees, Wrench, type LucideIcon } from "lucide-react";
+import { HubTile, type NeonAccent } from "@/components/hub-tile";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -12,33 +14,55 @@ import { formatMoney } from "@/lib/utils";
 import type { PracticeProduct, ProductFamily, ProductWrite } from "@/modules/practice/lib/types";
 import { ProductFormModal } from "@/modules/practice/pages/product-form";
 
-const FAMILIES: { id: ProductFamily; label: string; hint: string }[] = [
+const FAMILIES: {
+  id: ProductFamily;
+  label: string;
+  description: string;
+  icon: LucideIcon;
+  accent: NeonAccent;
+}[] = [
   {
     id: "timber",
-    label: "Timber Products",
-    hint: "Sheets and solid timber the nest can optimise. Price the whole item or a square metre.",
+    label: "Timber",
+    description: "Sheets and solid timber.",
+    icon: Trees,
+    accent: "amber",
   },
   {
     id: "square_meter",
-    label: "Square Meter Products",
-    hint: "Granite, glass, paint, vinyl. Price the whole item or a square metre.",
+    label: "Square Meter",
+    description: "Granite, glass, paint, vinyl.",
+    icon: Square,
+    accent: "magenta",
   },
   {
     id: "linear_meter",
-    label: "Linear Meter Products",
-    hint: "Length-sold items. Price a unit or a metre.",
+    label: "Linear Meter",
+    description: "Length-sold items.",
+    icon: Ruler,
+    accent: "cyan",
   },
   {
     id: "quantitative",
-    label: "Quantitative Products",
-    hint: "Counted items. This is the catalogue the quotes already use.",
+    label: "Quantitative",
+    description: "Counted items you quote.",
+    icon: Package,
+    accent: "lime",
   },
   {
     id: "labour",
     label: "Labour",
-    hint: "Time and work, kept off the counted list.",
+    description: "Time and work.",
+    icon: Wrench,
+    accent: "violet",
   },
 ];
+
+function familyFromSearch(value: string | null): ProductFamily | null {
+  return FAMILIES.some((item) => item.id === value) ? (value as ProductFamily) : null;
+}
+
+const NO_GROUP = "__none__";
 
 type CategoryGroup = { key: string; label: string; items: PracticeProduct[] };
 
@@ -63,42 +87,74 @@ function samePercent(left: string, right: string): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && a === b;
 }
 
+function categoryKey(row: PracticeProduct): string {
+  const raw = (row.category || "").trim().toLowerCase();
+  return raw || NO_GROUP;
+}
+
 function groupByCategory(rows: PracticeProduct[]): CategoryGroup[] {
   const map = new Map<string, CategoryGroup>();
   for (const row of rows) {
     const raw = (row.category || "").trim();
-    const key = raw.toLowerCase();
+    const key = categoryKey(row);
     const existing = map.get(key);
     if (existing) existing.items.push(row);
     else map.set(key, { key, label: raw || "No group", items: [row] });
   }
   return [...map.values()].sort((a, b) => {
-    if (a.key === "" && b.key !== "") return 1;
-    if (b.key === "" && a.key !== "") return -1;
+    if (a.key === NO_GROUP && b.key !== NO_GROUP) return 1;
+    if (b.key === NO_GROUP && a.key !== NO_GROUP) return -1;
     return a.label.localeCompare(b.label, undefined, { sensitivity: "base" });
   });
 }
 
 export function PracticeProductsLibraryPage({ homeHref = "/practice" }: { homeHref?: string }) {
-  const inCabinet = homeHref.startsWith("/cabinet");
-  const [family, setFamily] = useState<ProductFamily>("quantitative");
+  return (
+    <Suspense fallback={<p className="text-sm text-muted-foreground">Opening products…</p>}>
+      <ProductsLibrary homeHref={homeHref} />
+    </Suspense>
+  );
+}
+
+function ProductsLibrary({ homeHref }: { homeHref: string }) {
+  const moduleLabel = homeHref.startsWith("/cabinet")
+    ? "Cabinet Flow"
+    : homeHref.startsWith("/stone")
+      ? "Stone Flow"
+      : "Work Flow";
+  const search = useSearchParams();
+  const family = familyFromSearch(search.get("family"));
+  const productsHref = `${homeHref}/products`;
   const [defaults, setDefaults] = useState<Record<ProductFamily, string>>(EMPTY_DEFAULTS);
   const [savedDefaults, setSavedDefaults] = useState<Record<ProductFamily, string>>(EMPTY_DEFAULTS);
+  const [counts, setCounts] = useState<Partial<Record<ProductFamily, number>>>({});
   const [rows, setRows] = useState<PracticeProduct[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [query, setQuery] = useState("");
+  const [forFamily, setForFamily] = useState<ProductFamily | null>(family);
   const [error, setError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PracticeProduct | null>(null);
-  const active = FAMILIES.find((item) => item.id === family) ?? FAMILIES[0];
+  const active = FAMILIES.find((item) => item.id === family) ?? null;
 
-  async function load(search = query, nextFamily = family) {
+  let activeQuery = query;
+  if (family !== forFamily) {
+    activeQuery = "";
+    setForFamily(family);
+    setQuery("");
+  }
+
+  async function load(searchText = activeQuery, nextFamily = family) {
+    if (!nextFamily) return;
     const [list, cats] = await Promise.all([
-      practiceApi.products.list(false, search, 200, nextFamily),
+      practiceApi.products.list(false, searchText, 200, nextFamily),
       practiceApi.products.categories(nextFamily).catch(() => [] as string[]),
     ]);
     setRows(list);
     setCategories(cats);
+    if (!searchText.trim()) {
+      setCounts((current) => ({ ...current, [nextFamily]: list.length }));
+    }
   }
 
   function applyDefaults(map: Record<string, string | number | null>) {
@@ -118,12 +174,34 @@ export function PracticeProductsLibraryPage({ homeHref = "/practice" }: { homeHr
   }, []);
 
   useEffect(() => {
-    const delay = query.trim() ? 180 : 0;
+    let cancelled = false;
+    Promise.all(
+      FAMILIES.map((item) =>
+        practiceApi.products.list(false, undefined, 200, item.id).then((list) => [item.id, list.length] as const),
+      ),
+    )
+      .then((pairs) => {
+        if (cancelled) return;
+        const next: Partial<Record<ProductFamily, number>> = {};
+        for (const [id, count] of pairs) next[id] = count;
+        setCounts(next);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!family) return;
+    const delay = activeQuery.trim() ? 180 : 0;
     const t = window.setTimeout(() => {
-      load(query, family).catch((e: unknown) => setError(e instanceof Error ? e.message : "Failed to load"));
+      load(activeQuery, family).catch((e: unknown) =>
+        setError(e instanceof Error ? e.message : "Failed to load"),
+      );
     }, delay);
     return () => window.clearTimeout(t);
-  }, [query, family]);
+  }, [activeQuery, family]);
 
   async function commitDefault(id: ProductFamily) {
     const raw = defaults[id].trim();
@@ -143,9 +221,12 @@ export function PracticeProductsLibraryPage({ homeHref = "/practice" }: { homeHr
   }
 
   async function save(body: ProductWrite) {
-    if (editing) await practiceApi.products.update(editing.id, body);
-    else await practiceApi.products.create({ ...body, family });
+    if (!family) throw new Error("Choose a product family");
+    const saved = editing
+      ? await practiceApi.products.update(editing.id, body)
+      : await practiceApi.products.create({ ...body, family });
     await load();
+    return saved;
   }
 
   async function archive(id: number) {
@@ -175,134 +256,137 @@ export function PracticeProductsLibraryPage({ homeHref = "/practice" }: { homeHr
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="space-y-1">
           <Link
-            href={homeHref}
+            href={active ? productsHref : homeHref}
             className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3 w-3" />
-            {inCabinet ? "Cabinet Flow" : "Work Flow"}
+            {active ? "Products" : moduleLabel}
           </Link>
           <p className="text-xs font-medium uppercase tracking-[0.2em] text-[hsl(var(--neon-lime))]">
-            {inCabinet ? "Cabinet Flow · Same catalogue" : "Work Flow · Catalogue"}
+            {moduleLabel === "Work Flow" ? "Work Flow · Catalogue" : `${moduleLabel} · Same catalogue`}
           </p>
-          <h1 className="page-title">Products</h1>
+          <h1 className="page-title">{active ? active.label : "Products"}</h1>
           <p className="page-subtitle max-w-xl">
-            One catalogue for Work Flow and Cabinet Flow. Pick a family, then add the lines you
-            quote. Cost stays here for you.
+            {active
+              ? active.description
+              : "Open a category to see the products already created."}
           </p>
         </div>
-        <Button type="button" onClick={openNew}>
-          Add product
-        </Button>
+        {active && (
+          <Button type="button" onClick={openNew}>
+            Add product
+          </Button>
+        )}
       </header>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        {FAMILIES.map((item) => {
-          const selected = item.id === family;
-          return (
-            <div key={item.id} className="space-y-1.5">
+      {!active ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {FAMILIES.map((item) => (
+            <HubTile
+              key={item.id}
+              compact
+              href={`${productsHref}?family=${item.id}`}
+              title={item.label}
+              description={item.description}
+              icon={item.icon}
+              accent={item.accent}
+              badge={counts[item.id] ?? "…"}
+            />
+          ))}
+        </div>
+      ) : (
+        <>
+          <div className="flex max-w-3xl flex-wrap items-end gap-3">
+            <Input
+              value={activeQuery}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search name, group, description, or supplier code…"
+              aria-label={`Search ${active.label} products`}
+              autoComplete="off"
+              className="min-w-[16rem] flex-1"
+            />
+            <div className="space-y-1">
               <label
-                htmlFor={`markup-${item.id}`}
+                htmlFor={`markup-${active.id}`}
                 className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground"
               >
                 Default markup %
               </label>
               <Input
-                id={`markup-${item.id}`}
+                id={`markup-${active.id}`}
                 type="number"
                 step="0.01"
-                value={defaults[item.id]}
-                onChange={(e) => setDefaults((current) => ({ ...current, [item.id]: e.target.value }))}
-                onBlur={() => void commitDefault(item.id)}
+                value={defaults[active.id]}
+                onChange={(e) =>
+                  setDefaults((current) => ({ ...current, [active.id]: e.target.value }))
+                }
+                onBlur={() => void commitDefault(active.id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
                 }}
                 placeholder="—"
-                aria-label={`${item.label} default markup percent`}
-                className="h-8"
+                aria-label={`${active.label} default markup percent`}
+                className="h-9 w-28"
               />
-              <Button
-                type="button"
-                size="sm"
-                variant={selected ? "default" : "outline"}
-                className="h-auto w-full whitespace-normal px-2 py-2 text-center leading-tight"
-                onClick={() => setFamily(item.id)}
-              >
-                {item.label}
-              </Button>
             </div>
-          );
-        })}
-      </div>
-      <p className="text-sm text-muted-foreground">{active.hint}</p>
-      <p className="text-[11px] text-muted-foreground">
-        A blank markup on a product uses the default above its family. Type a markup on the product
-        to override it. Products that already have their own markup keep it until you clear that
-        field.
-      </p>
-
-      <div className="max-w-md">
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search name, category, description, or supplier code…"
-          aria-label="Search products"
-          autoComplete="off"
-        />
-      </div>
-
-      <div className="space-y-6">
-        {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {query.trim()
-              ? `No ${active.label.toLowerCase()} match "${query.trim()}".`
-              : `No ${active.label.toLowerCase()} yet.`}
-          </p>
-        ) : showGroups ? (
-          groups.map((group) => (
-            <section key={group.key || "uncategorised"} className="space-y-2">
-              <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                {group.label}
-                <span className="ml-2 font-normal normal-case tracking-normal">
-                  {group.items.length}
-                </span>
-              </h2>
-              {group.items.map((row) => (
-                <ProductCard
-                  key={row.id}
-                  row={row}
-                  defaultMarkup={defaults[family]}
-                  onEdit={openEdit}
-                  onArchive={(id) => void archive(id)}
-                />
-              ))}
-            </section>
-          ))
-        ) : (
-          <div className="space-y-2">
-            {rows.map((row) => (
-              <ProductCard
-                key={row.id}
-                row={row}
-                defaultMarkup={defaults[family]}
-                onEdit={openEdit}
-                onArchive={(id) => void archive(id)}
-              />
-            ))}
           </div>
-        )}
-      </div>
+          <p className="text-[11px] text-muted-foreground">
+            A blank markup on a product uses this default. A typed markup on the product overrides it.
+          </p>
 
-      <ProductFormModal
-        open={formOpen}
-        initial={editing}
-        family={family}
-        defaultMarkup={defaults[family]}
-        categories={categories}
-        onClose={() => setFormOpen(false)}
-        onSave={save}
-      />
+          <div className="space-y-6">
+            {rows.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                {activeQuery.trim()
+                  ? `No ${active.label.toLowerCase()} products match "${activeQuery.trim()}".`
+                  : `No ${active.label.toLowerCase()} products yet.`}
+              </p>
+            ) : showGroups ? (
+              groups.map((group) => (
+                <section key={group.key || "uncategorised"} className="space-y-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                    {group.label}
+                    <span className="ml-2 font-normal normal-case tracking-normal">{group.items.length}</span>
+                  </h2>
+                  {group.items.map((row) => (
+                    <ProductCard
+                      key={row.id}
+                      row={row}
+                      defaultMarkup={defaults[active.id]}
+                      onEdit={openEdit}
+                      onArchive={(id) => void archive(id)}
+                    />
+                  ))}
+                </section>
+              ))
+            ) : (
+              <div className="space-y-2">
+                {rows.map((row) => (
+                  <ProductCard
+                    key={row.id}
+                    row={row}
+                    defaultMarkup={defaults[active.id]}
+                    onEdit={openEdit}
+                    onArchive={(id) => void archive(id)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          <ProductFormModal
+            open={formOpen}
+            initial={editing}
+            family={active.id}
+            defaultMarkup={defaults[active.id]}
+            categories={categories}
+            onClose={() => setFormOpen(false)}
+            onSave={save}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -374,6 +458,11 @@ function ProductCard({
               row.supplier_code ? `Supplier ${row.supplier_code}` : null,
               row.stock_code ? `Stock ${row.stock_code}` : null,
               row.cut_and_edge ? "Cut and Edge" : null,
+              (row.family === "timber" || row.family === "square_meter") && row.has_grain
+                ? "Has grain"
+                : (row.family === "timber" || row.family === "square_meter") && row.allow_turn === false
+                  ? "No turn"
+                  : null,
               labourLabel(row),
               priceBasisLabel(priceBasisOf(row.family, row.price_basis)),
               row.supplier_stock_code ? `Code ${row.supplier_stock_code}` : null,
