@@ -7,7 +7,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 |--------|------:|
 | **Total hours (all days)** | **~40+** (estimate across multi-session desktop product work) |
 | **Days logged** | 2+ |
-| **Last updated** | 2026-12-01 · phone Work Flow on `develop-mobile`, not committed, not a release |
+| **Last updated** | 2026-12-05 · v2.1.17 committed and pushed to `main` |
 
 ---
 
@@ -21,6 +21,37 @@ Hours are **focused development time** for that calendar day (design + build + d
 ---
 
 ## Log
+
+### 2026-12-04
+
+**Hours:** not clocked  
+**Who:** Solo  
+**Shipped:** Phone site https://flow-phone-books.fly.dev health `2.1.17`, local false, image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. Setup `desktop/dist/Flow-Setup-2.1.17.exe` rebuilt the same day (unsigned, about 117.9 MB, 13:36). Committed to `main` on 2026-12-05.
+
+- The plus was missing on Quotes, Invoices, and Projects because the hosted pages end with a slash (`/m/quotes/`) and the button only matched the path without one. `frontend/modules/mobile/paths.ts` `phonePath` strips that slash. Footer highlighting already tolerated the slash, which is why those tabs still looked selected
+- The plus is on Clients, Quotes, Invoices, the projects list, an open project, and an open document. It stays off the main menu and Reports. It sits fully inside the screen (`bottom-4`, no downward shift) and the list padding is `pb-24` while it shows
+- An open project adds the same kinds as the computer: Notes, Costing, Quote, Invoice, RFQ, Expense, Wages, Traveling, Received payment, Meeting. The old note-only **Add to Trail** form is gone. Report, Top, and Bottom stay
+- Quote, invoice, and RFQ from a project open the new document. The other kinds stay on the project and the trail refreshes through the `flow-mobile-reload` event. A new client refreshes the client list the same way
+- Staff are not created on the phone. Wages and traveling need a staff member that already exists on the computer. An invoice needs a sales ledger set up on the computer. Expense and traveling can use an existing expense ledger or a typed new name
+- Earlier the same day, before the plus: the phone remembers the business and the sign-in for 30 days (`flow_phone_session`). The database password is not stored. Opening the QR address marks the computer's scan as opened. That image was `deployment-01M90BBWTNZ0WVVFG9QTF6T3N4`. The earlier image `deployment-01M90915E3TF6NT4ZGW5W9WA2V` left the computer waiting and forgot the login
+- Desktop startup checks run only on the launch the setup file starts. A shortcut launch keeps the black splash, Welcome, and quote, and still waits 6 seconds. Code: `desktop/main.js`, `desktop/splash.html`, `desktop/build/installer.nsh`
+- The signed-in phone add flow was not tapped. The live JavaScript was checked for `Add to this project`, `Received payment`, and the slash strip
+- The setup was built with the API sidecar and the static UI, then packaged to `desktop/dist-next` because Flow was open, and copied to `desktop/dist/Flow-Setup-2.1.17.exe`. The packaged UI contains `Add to this project`. The packaged app contains `setup-checks.once`. Close Flow, then run that setup once. Books stay in `Documents\LedgerFlow\Data`. The running installed copy still has the old splash until that setup is run. Do not use `scripts/deploy-phone.ps1`. Do not commit unless asked. The phone site does not need another deploy unless source changed after image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`
+
+### 2026-12-03
+
+**Hours:** not clocked  
+**Who:** Solo  
+**Shipped:** **v2.1.17** `desktop/dist/Flow-Setup-2.1.17.exe` (unsigned). Phone site https://flow-phone-books.fly.dev health `2.1.17`, image `deployment-01M8YYCWGWCXJMPBEGY2ZHWS80`. Committed to `main` on 2026-12-05 with the 2026-12-04 follow-up.
+
+- The phone site asks to add Flow to the home screen. Android gets **Add to home screen**. iPhone gets **Share**, then **Add to Home Screen**. **Not now** hides it
+- The home-screen icon opens Flow full screen, without the browser bar. A wide browser that has not installed the site still shows the phone frame
+- The service worker is registered only on the hosted phone site. It does not cache the API
+- On the computer, **Connect a new device** still shows **Scan this QR Code with your Phone**. The window closes when the phone opens the code. The Phone site card stays off the Database screen
+- Sign-in on the phone remains the Flow username and password
+- Checked in a phone-sized browser: the iPhone instructions and the Android button both appeared. The phone’s own install sheet was not tapped
+- Close Flow before running the setup. Books stay in `Documents\LedgerFlow\Data`
+- Docs: [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md)
 
 ### 2026-12-01
 

@@ -1,6 +1,6 @@
 # TODO — living backlog
 
-**Last updated:** 2026-11-23 · **App version: 2.1.6** · portable EXE `Flow-2.1.6-Portable.exe` (that exe does not include the 2026-11-23 sync work)  
+**Last updated:** 2026-12-05 · **App version: 2.1.17** · phone site image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. Setup `desktop/dist/Flow-Setup-2.1.17.exe` rebuilt. This cut is committed on `main`.  
 **How to use:** Move items between sections as work finishes. Add new items from product conversations. After any session, update **Status snapshot**.  
 **Release notes:** [RELEASE_NOTES.md](./RELEASE_NOTES.md)
 
@@ -11,7 +11,7 @@
 | Area | Status |
 |------|--------|
 | Local app run (FE + BE) | Working on **UI :3470 / API :8470** (`run.py` default **no auto-reload** — set `LEDGERFLOW_RELOAD=1` for watch mode) |
-| Portable EXE | **v2.1.6** `Flow-2.1.6-Portable.exe` |
+| Setup installer | **v2.1.17** `desktop/dist/Flow-Setup-2.1.17.exe` rebuilt 2026-12-04 13:36 (unsigned, about 117.9 MB). It includes the phone plus and the one-time install checks. Close Flow before running it. Books stay in `Documents\LedgerFlow\Data` |
 | Work Flow · costing / print | **Shipped in v2.1.3** — Project Flow + Costing Sheet, wages/expense highlights, print preview (white paper), traveling, absences |
 | Soft grey + neon hub UI | Done |
 | Auth (login / guest / first-time setup) | Done v1.3 |
@@ -29,14 +29,14 @@
 | P&L / PDF letterhead | Partial — polish after real data |
 | Product docs in `docs/` | Living — refreshed 2026-09-16 |
 | **Cabinet Flow** (new module) | Production desk open 2026-10-02. Jobcard still coming soon — [CABINET_FLOW.md](./CABINET_FLOW.md) |
-| **Go Mobile/Online** | Phone app, one-device lock, and usage meters are still unbuilt. See below |
+| **Phone Work Flow** | Live at https://flow-phone-books.fly.dev/m/ image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. The plus creates clients, quotes, invoices, projects, and the same project-trail kinds as the computer. The phone remembers the business and the sign-in. The older one-device lock and usage meters below are still unbuilt |
 | **Cloud sync (dev source, 2026-11-23)** | Working file stays local SQLite. Changed rows sync in the background. Login and logout wait on a full check. Offline quote, invoice, and RFQ numbers use an `s-` tag. **Not in the v2.1.6 exe** |
 
 ---
 
 ## Next big move — Go Mobile/Online
 
-Locked with the owner on 2026-10-07. The phone app, the one-device lock, and the usage meters in this section are still unbuilt.
+Locked with the owner on 2026-10-07. The one-device lock and the usage meters in this section are still unbuilt. The hosted phone Work Flow is a separate path and shipped in v2.1.17. See [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 **2026-11-23, in the dev server only.** The working file on this PC is still local SQLite (`Documents\LedgerFlow\Data\ledgerflow.db`). When the Supabase link is live, changed rows copy in the background about every 10 minutes. A newer stamp wins. Do not upload the whole file on each sync, and do not send ordinary requests to Postgres. The installed v2.1.6 exe still reads Supabase directly and stays slow until the next desktop build. Details and the resume point are in the root [devlog](../devlog.md) for 2026-11-23.
 
@@ -223,10 +223,11 @@ Full write-up: [CABINET_FLOW.md](./CABINET_FLOW.md). Hand placement on the share
 - [x] Portable builds through **v1.3.0**  
 - [ ] Smoke test on a clean PC (no prior Node/Python)  
 - [ ] Windows code signing (SmartScreen) before wider sharing  
-- [ ] Optional NSIS Setup installer; macOS / Linux later  
+- [x] NSIS setup installer (`Flow-Setup-<version>.exe`). macOS and Linux are still later  
 - [ ] **Air / OTA updates** — re-enable Settings → App updates (`AppUpdatesCard`), host `latest.json` + channel URL, document publish flow (`docs/UPDATES.md`). UI is implemented but **hidden** until ready.  
 
-**B — Mobile application** — decided. The runtime is **Go Mobile/Online** above (cloud account, one device at a time).  
+**B — Mobile application** — the hosted phone site is in v2.1.17. An installable store app is still open.  
+- [x] Hosted Work Flow at `/m`: quotes, invoices, projects, clients, and reports. Sign-in is the Flow username and password. Add to the home screen for a full-screen icon  
 - [ ] **Android APK** first (sideload / internal testing); not “any phone” until iOS too  
 - [ ] iOS = separate build (App Store / TestFlight) — **cannot** ship as `.apk`  
 - [ ] Mobile UX pass: big taps, upload from files/camera  

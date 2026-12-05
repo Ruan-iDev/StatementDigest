@@ -6,7 +6,6 @@ import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { usePdfPreview } from "@/components/pdf-preview-provider";
 import { formatMoney } from "@/lib/utils";
 import { practiceApi } from "@/modules/practice/lib/api";
@@ -20,13 +19,6 @@ const EXPORTS: { type: DocumentKind | "costing"; heading: string }[] = [
   { type: "rfq", heading: "RFQs" },
   { type: "costing", heading: "Costing" },
 ];
-
-function today(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
 
 function scrollableParent(node: HTMLElement): HTMLElement | null {
   let el = node.parentElement;
@@ -48,59 +40,33 @@ function MobileProjectPage() {
   const shell = Number.isFinite(projectId) ? projectShell(projectId) : undefined;
   const { openPdf } = usePdfPreview();
   const pageRef = useRef<HTMLDivElement>(null);
-  const formRef = useRef<HTMLFormElement>(null);
-  const titleRef = useRef<HTMLInputElement>(null);
   const [project, setProject] = useState<PracticeProjectDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [occurredOn, setOccurredOn] = useState(today);
-  const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [report, setReport] = useState(false);
   const [exportKey, setExportKey] = useState<string | null>(null);
   const [atTop, setAtTop] = useState(true);
   const [atBottom, setAtBottom] = useState(true);
-  const [formInView, setFormInView] = useState(false);
-
-  function load() {
-    if (!Number.isFinite(projectId)) return;
-    setError(null);
-    void practiceApi.projects
-      .get(projectId)
-      .then(setProject)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not open this project"));
-  }
-
   useEffect(() => {
     if (!Number.isFinite(projectId)) return;
     let gone = false;
-    setError(null);
-    void practiceApi.projects
-      .get(projectId)
-      .then((row) => {
-        if (!gone) setProject(row);
-      })
-      .catch((err: unknown) => {
-        if (!gone) setError(err instanceof Error ? err.message : "Could not open this project");
-      });
+    const pull = () => {
+      setError(null);
+      void practiceApi.projects
+        .get(projectId)
+        .then((row) => {
+          if (!gone) setProject(row);
+        })
+        .catch((err: unknown) => {
+          if (!gone) setError(err instanceof Error ? err.message : "Could not open this project");
+        });
+    };
+    pull();
+    window.addEventListener("flow-mobile-reload", pull);
     return () => {
       gone = true;
+      window.removeEventListener("flow-mobile-reload", pull);
     };
   }, [projectId]);
-
-  useEffect(() => {
-    if (!adding) return;
-    const node = formRef.current;
-    titleRef.current?.focus();
-    if (!node) return;
-    const scroller = scrollableParent(node);
-    const frame = window.requestAnimationFrame(() => {
-      if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-      else node.scrollIntoView({ behavior: "smooth", block: "end" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [adding]);
 
   useEffect(() => {
     const node = pageRef.current;
@@ -112,51 +78,16 @@ function MobileProjectPage() {
       const bottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 24;
       setAtTop(top);
       setAtBottom(bottom);
-      const form = formRef.current;
-      if (!form || !adding) {
-        setFormInView(false);
-        return;
-      }
-      const view = scroller.getBoundingClientRect();
-      const box = form.getBoundingClientRect();
-      setFormInView(box.bottom > view.top + 8 && box.top < view.bottom - 8);
     };
     measure();
     scroller.addEventListener("scroll", measure, { passive: true });
     const observer = new ResizeObserver(measure);
     observer.observe(scroller);
-    if (formRef.current) observer.observe(formRef.current);
     return () => {
       scroller.removeEventListener("scroll", measure);
       observer.disconnect();
     };
-  }, [project, report, adding, project?.entries.length]);
-
-  async function addNote(event: React.FormEvent) {
-    event.preventDefault();
-    const nextTitle = title.trim();
-    if (!nextTitle) {
-      setError("A note needs a title");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await practiceApi.projects.addEntry(projectId, {
-        entry_type: "note",
-        title: nextTitle,
-        body: body.trim(),
-        occurred_on: occurredOn || null,
-      });
-      setTitle("");
-      setBody("");
-      load();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Could not add the note");
-    } finally {
-      setBusy(false);
-    }
-  }
+  }, [project, report, project?.entries.length]);
 
   function scrollPage(edge: "top" | "bottom") {
     const node = pageRef.current;
@@ -187,7 +118,6 @@ function MobileProjectPage() {
 
   const shown = project ?? shell ?? null;
   const entries = project?.entries ?? [];
-  const showAdd = !report && !formInView;
   const showTop = !atTop;
   const showBottom = !atBottom;
 
@@ -216,11 +146,6 @@ function MobileProjectPage() {
           {project ? (
             <>
               <div className="sticky top-0 z-20 -mx-1 flex flex-wrap gap-2 bg-background/95 py-2 backdrop-blur">
-                {showAdd ? (
-                  <Button type="button" className="h-10 min-w-[9rem] flex-1" onClick={() => setAdding(true)}>
-                    Add to Trail
-                  </Button>
-                ) : null}
                 <Button
                   type="button"
                   variant={report ? "default" : "outline"}
@@ -298,39 +223,6 @@ function MobileProjectPage() {
                       );
                     })}
                   </ol>
-                  {adding ? (
-                    <form
-                      ref={formRef}
-                      onSubmit={(event) => void addNote(event)}
-                      className="space-y-3 rounded-2xl border border-border p-4"
-                    >
-                      <h2 className="font-medium">Add a note</h2>
-                      <Input
-                        type="date"
-                        value={occurredOn}
-                        onChange={(event) => setOccurredOn(event.target.value)}
-                        aria-label="Date"
-                      />
-                      <Input
-                        ref={titleRef}
-                        value={title}
-                        onChange={(event) => setTitle(event.target.value)}
-                        placeholder="Title"
-                        aria-label="Title"
-                      />
-                      <textarea
-                        value={body}
-                        onChange={(event) => setBody(event.target.value)}
-                        placeholder="Note"
-                        aria-label="Note"
-                        rows={3}
-                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      />
-                      <Button type="submit" className="w-full" disabled={busy}>
-                        {busy ? "Saving…" : "Add to Trail"}
-                      </Button>
-                    </form>
-                  ) : null}
                 </>
               )}
             </>

@@ -1,21 +1,27 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { mobileApi } from "@/modules/mobile/api";
 
+type LinkedPhone = { business_code: string; business_name: string };
+
 type Props = {
   open: boolean;
   onClose: () => void;
+  onLinked: (row: LinkedPhone) => void;
   ready: boolean;
 };
 
-export function PhoneQrLink({ open, onClose, ready }: Props) {
+export function PhoneQrLink({ open, onClose, onLinked, ready }: Props) {
   const [scanUrl, setScanUrl] = useState("");
+  const [watch, setWatch] = useState("");
   const [code, setCode] = useState("");
+  const onLinkedRef = useRef(onLinked);
+  onLinkedRef.current = onLinked;
   const [image, setImage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -25,6 +31,7 @@ export function PhoneQrLink({ open, onClose, ready }: Props) {
   useEffect(() => {
     if (!open) {
       setScanUrl("");
+      setWatch("");
       setCode("");
       setImage("");
       setError(null);
@@ -42,6 +49,7 @@ export function PhoneQrLink({ open, onClose, ready }: Props) {
       .then((row) => {
         if (gone) return;
         setCode(row.business_code);
+        setWatch(row.watch);
         setScanUrl(row.scan_url);
       })
       .catch((err: unknown) => {
@@ -81,6 +89,37 @@ export function PhoneQrLink({ open, onClose, ready }: Props) {
     };
   }, [scanUrl]);
 
+  useEffect(() => {
+    if (!open || !watch) return;
+    let gone = false;
+    let told = false;
+    const tick = async () => {
+      try {
+        const row = await mobileApi.inviteStatus(watch);
+        if (gone || told) return;
+        if (row.expired) {
+          setError("The phone did not connect. Show the code again.");
+          return;
+        }
+        if (row.opened) {
+          told = true;
+          onLinkedRef.current({
+            business_code: row.business_code || code,
+            business_name: row.business_name,
+          });
+        }
+      } catch {
+        // The phone site can blip. The next check asks again.
+      }
+    };
+    void tick();
+    const id = window.setInterval(() => void tick(), 2000);
+    return () => {
+      gone = true;
+      window.clearInterval(id);
+    };
+  }, [open, watch, code]);
+
   async function useName(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -89,6 +128,7 @@ export function PhoneQrLink({ open, onClose, ready }: Props) {
       const row = await mobileApi.inviteHost(name.trim());
       setNeedName(false);
       setCode(row.business_code);
+      setWatch(row.watch);
       setScanUrl(row.scan_url);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not start the phone link.");
@@ -133,7 +173,11 @@ export function PhoneQrLink({ open, onClose, ready }: Props) {
             <img src={image} alt="QR code that opens Flow on the phone" width={280} height={280} />
           </div>
           <p className="text-sm text-muted-foreground">
-            Point the phone camera at this code. Flow opens and fills in the business code.
+            Point the phone camera at this code. This window closes when the phone is linked.
+          </p>
+          <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Waiting for the phone
           </p>
           {code ? (
             <p className="text-sm">

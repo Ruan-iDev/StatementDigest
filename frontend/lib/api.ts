@@ -46,6 +46,20 @@ export function getAuthToken(): string | null {
   return sessionStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem(AUTH_TOKEN_KEY);
 }
 
+/** Put a phone session back when this browser kept it outside localStorage. */
+export function keepStoredToken(token: string) {
+  if (typeof window === "undefined" || !token) return;
+  if (!localStorage.getItem(AUTH_TOKEN_KEY)) localStorage.setItem(AUTH_TOKEN_KEY, token);
+}
+
+function mirrorPhoneToken(token: string | null) {
+  if (!window.location.pathname.startsWith("/m")) return;
+  void import("@/modules/mobile/phone-memory").then((mod) => {
+    if (token) void mod.rememberSessionToken(token);
+    else void mod.forgetSessionToken();
+  });
+}
+
 export function setAuthToken(token: string | null, opts?: { guest?: boolean }) {
   if (typeof window === "undefined") return;
   if (!token) {
@@ -53,6 +67,7 @@ export function setAuthToken(token: string | null, opts?: { guest?: boolean }) {
     sessionStorage.removeItem(AUTH_TOKEN_KEY);
     sessionStorage.removeItem(GUEST_FLAG_KEY);
     window.dispatchEvent(new Event("flow-signed-out"));
+    mirrorPhoneToken(null);
     return;
   }
   if (opts?.guest) {
@@ -63,6 +78,7 @@ export function setAuthToken(token: string | null, opts?: { guest?: boolean }) {
     sessionStorage.removeItem(AUTH_TOKEN_KEY);
     sessionStorage.removeItem(GUEST_FLAG_KEY);
     localStorage.setItem(AUTH_TOKEN_KEY, token);
+    mirrorPhoneToken(token);
   }
 }
 
@@ -111,8 +127,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* ignore */
     }
-    if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/")) {
-      // Session dead — clear token so AuthGate can show login
+    if (
+      res.status === 401 &&
+      typeof window !== "undefined" &&
+      !path.startsWith("/auth/") &&
+      !path.startsWith("/hosted/device") &&
+      !path.startsWith("/hosted/session") &&
+      !path.startsWith("/hosted/announce")
+    ) {
+      // Session dead — clear token so AuthGate can show login.
+      // Looking up the saved business must not sign the phone out.
       setAuthToken(null);
     }
     // Data folder wiped but browser still has old workspace id → drop it so

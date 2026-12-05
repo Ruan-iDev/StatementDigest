@@ -1,6 +1,6 @@
 # Decisions log
 
-**Last updated:** 2026-11-23 · local file, background sync, s- document numbers  
+**Last updated:** 2026-12-04 · phone can add the same client, quote, invoice, and project items as the computer  
 
 Record **agreed** product/tech decisions so we don’t re-debate after session drops.  
 Format: date · decision · why · status.
@@ -11,6 +11,9 @@ Format: date · decision · why · status.
 
 | Date | Decision | Why | Status |
 |------|----------|-----|--------|
+| 2026-12-04 | On the phone, Clients, Quotes, Invoices, and Projects can add the same kinds of records as the computer. A project trail can add Notes, Costing, Quote, Invoice, RFQ, Expense, Wages, Traveling, Received payment, and Meeting. Staff and a sales ledger are still created on the computer. Reports, Cabinet, and Stone stay off the phone | The plus had disappeared, and a project that could only be viewed was not enough | Agreed. On the phone site image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. Committed on `main` in v2.1.17 |
+| 2026-12-04 | Installation checks run only on the launch the setup file starts. Every later launch from the shortcut is the black splash, Welcome, and quote, and still waits 6 seconds | The checklist was showing on every open after install | Agreed in source. The running installed copy keeps the old splash until the new setup is run |
+| 2026-12-03 | A new phone links from **Connect a new device**, which shows **Scan this QR Code with your Phone**. The phone stores the business code and signs in with the Flow username and password. The database password stays off the phone. The public site asks to be added to the home screen and then opens full screen, without the browser bar | A browser tab is not the phone experience, and the typed Phone site card on the computer was not needed | Agreed. Setup v2.1.17 and the phone site. Committed on `main` |
 | 2026-11-23 | Working books stay in the local SQLite file. A live Supabase link copies changed rows in the background, about every 10 minutes. Sign-in and log out run a full check with a spinner. If that check cannot reach the cloud, a new quote, invoice, or RFQ is numbered `s-QTE-001`, `s-INV-001`, or `s-RFQ-001` until a later sync replaces the tag with the next real number | Every request on remote Postgres made the app slow, and two PCs could take the same invoice number | Agreed. In the dev server. Not in the v2.1.6 installer |
 | 2026-07-31 | Dashboard hubs: Upload, Transactions, Reporting, Settings | Simpler than many nav items | Agreed |
 | 2026-07-31 | Settings contains: Bank profiles, Ledgers, Rules (+ prefs) | Setup tools nested under Settings | Agreed |

@@ -114,6 +114,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = React.useCallback(async () => {
     try {
+      if (onMobilePath()) {
+        const { restoreSessionToken } = await import("@/modules/mobile/phone-memory");
+        await restoreSessionToken();
+      }
       const s = await api.auth.status();
       setHasUsers(s.has_users);
       // Fresh install (or Documents\LedgerFlow wiped) — drop any leftover

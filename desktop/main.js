@@ -1005,6 +1005,22 @@ const BOOT_ORDER = [
   { id: "open", label: "Opening Flow" },
 ];
 const bootState = Object.fromEntries(BOOT_ORDER.map((step) => [step.id, "pending"]));
+/** True only for the launch the setup file starts. Shortcut launches stay on the black splash. */
+let showInstallChecks = false;
+
+function takeInstallCheckLaunch() {
+  const flagged = process.argv.includes("--flow-setup");
+  if (!app.isPackaged) return flagged;
+  const marker = path.join(path.dirname(process.execPath), "setup-checks.once");
+  try {
+    if (!fs.existsSync(marker)) return flagged;
+    fs.unlinkSync(marker);
+    return true;
+  } catch (err) {
+    log("info", `could not clear setup check marker: ${err && err.message ? err.message : err}`);
+    return flagged;
+  }
+}
 
 function bootPayload() {
   return BOOT_ORDER.map((step, index) => ({
@@ -1015,10 +1031,14 @@ function bootPayload() {
   }));
 }
 
+function bootView() {
+  return { show: showInstallChecks, steps: bootPayload() };
+}
+
 function publishBoot() {
-  const payload = bootPayload();
+  if (!showInstallChecks) return;
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send("desktop:boot-progress", payload);
+  mainWindow.webContents.send("desktop:boot-progress", bootView());
 }
 
 function setBoot(id, state) {
@@ -1031,6 +1051,7 @@ function setBoot(id, state) {
 
 async function showBoot(id, state) {
   setBoot(id, state);
+  if (!showInstallChecks) return;
   await new Promise((resolve) => setTimeout(resolve, 40));
 }
 
@@ -1066,7 +1087,8 @@ function failStart(title, message) {
 
 async function boot() {
   const bootStartedAt = Date.now();
-  log("info", `boot start version=${app.getVersion()} packed=${app.isPackaged}`);
+  showInstallChecks = takeInstallCheckLaunch();
+  log("info", `boot start version=${app.getVersion()} packed=${app.isPackaged} installChecks=${showInstallChecks}`);
   try {
     await createWindow();
     log("info", "splash window created");
@@ -1254,7 +1276,7 @@ function bindDesktopConsole(win) {
 }
 
 function registerIpc() {
-  ipcMain.handle("desktop:getBootProgress", () => bootPayload());
+  ipcMain.handle("desktop:getBootProgress", () => bootView());
   ipcMain.handle("desktop:getVersion", () => app.getVersion());
 
   ipcMain.handle("desktop:openExternal", async (_evt, url) => {

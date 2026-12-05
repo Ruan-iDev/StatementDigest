@@ -22,7 +22,7 @@ When a chat or session drops, **continue from these files** — they are the sou
 
 ### Current release
 
-**v2.1.6** portable Windows EXE (`desktop/dist/Flow-2.1.6-Portable.exe`) — see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
+**v2.1.17** setup (`desktop/dist/Flow-Setup-2.1.17.exe`) — see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md). The phone site is https://flow-phone-books.fly.dev/m/ .
 
 ### Next phase (after v1.4.0)
 

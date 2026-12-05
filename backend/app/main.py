@@ -27,7 +27,12 @@ from app.api import (
     settings,
     transactions,
 )
-from app.api.hosted import router as hosted_router
+from app.api.hosted import (
+    PHONE_SESSION_COOKIE,
+    attach_phone_memory,
+    clear_phone_session_cookie,
+    router as hosted_router,
+)
 from app.config import ensure_data_dirs, get_settings
 from app.database import SessionLocal, init_db
 from app.guest_sessions import is_guest_token
@@ -42,7 +47,7 @@ app_settings = get_settings()
 app = FastAPI(
     title="Flow API",
     description="Local-first personal finance: statements → ledgers → P&L",
-    version="2.1.14",
+    version="2.1.17",
 )
 
 
@@ -83,15 +88,30 @@ async def require_auth_middleware(request: Request, call_next):
         return await call_next(request)
     if path in _AUTH_PUBLIC_EXACT or path.startswith("/docs") or path.startswith("/redoc"):
         return await call_next(request)
-    if path == "/api/hosted/pair" or path.startswith("/api/hosted/pair/") or path == "/api/hosted/invite":
+    if (
+        path == "/api/hosted/pair"
+        or path.startswith("/api/hosted/pair/")
+        or path == "/api/hosted/invite"
+        or path.startswith("/api/hosted/invite/")
+        or path == "/api/hosted/device"
+        or path == "/api/hosted/session"
+        or path == "/api/hosted/announce"
+    ):
         return await call_next(request)
     if not path.startswith("/api/"):
-        return await call_next(request)
+        response = await call_next(request)
+        if app_settings.hosted and request.query_params.get("business"):
+            attach_phone_memory(request, response)
+        return response
 
     auth_header = request.headers.get("Authorization") or ""
     token = None
+    used_cookie = False
     if auth_header.lower().startswith("bearer "):
         token = auth_header.split(" ", 1)[1].strip()
+    if not token and app_settings.hosted:
+        token = (request.cookies.get(PHONE_SESSION_COOKIE) or "").strip()
+        used_cookie = bool(token)
     if not token:
         return JSONResponse({"detail": "Not authenticated. Please log in."}, status_code=401)
 
@@ -109,9 +129,12 @@ async def require_auth_middleware(request: Request, call_next):
 
         tenant_engine = engine_for_token(token)
         if tenant_engine is None:
-            return JSONResponse(
+            expired = JSONResponse(
                 {"detail": "Session expired or invalid. Please log in."}, status_code=401
             )
+            if used_cookie:
+                clear_phone_session_cookie(expired, request)
+            return expired
         hosted_token = hosted_engine.set(tenant_engine)
     db = sessionmaker(bind=tenant_engine)() if tenant_engine is not None else SessionLocal()
     try:
@@ -127,9 +150,12 @@ async def require_auth_middleware(request: Request, call_next):
         if not sess:
             if hosted_token is not None:
                 hosted_engine.reset(hosted_token)
-            return JSONResponse(
+            expired = JSONResponse(
                 {"detail": "Session expired or invalid. Please log in."}, status_code=401
             )
+            if used_cookie:
+                clear_phone_session_cookie(expired, request)
+            return expired
     finally:
         db.close()
 
@@ -253,7 +279,7 @@ def health():
     # Keep in sync with repo root VERSION (desktop builds may set LEDGERFLOW_APP_VERSION).
     import os
 
-    version = (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.14").strip() or "2.1.14"
+    version = (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.17").strip() or "2.1.17"
 
     return {
         "status": "ok",

@@ -239,6 +239,14 @@ class HostInviteOut(BaseModel):
     business_code: str
     business_name: str
     scan_url: str
+    watch: str
+
+
+class HostWatchOut(BaseModel):
+    opened: bool = False
+    expired: bool = False
+    business_code: str = ""
+    business_name: str = ""
 
 
 @router.post("/host/invite", response_model=HostInviteOut)
@@ -285,10 +293,44 @@ def invite_phone(
         raise HTTPException(response.status_code, detail)
     payload = response.json()
     code = str(payload.get("business_code") or "")
-    if not code:
+    watch = str(payload.get("watch") or "")
+    if not code or not watch:
         raise HTTPException(502, "The phone site did not return a business code.")
     return HostInviteOut(
         business_code=code,
         business_name=str(payload.get("business_name") or name),
-        scan_url=f"{site}/m/?business={quote(code)}",
+        watch=watch,
+        scan_url=f"{site}/m/?business={quote(code)}&watch={quote(watch)}",
+    )
+
+
+@router.get("/host/invite/{watch_id}", response_model=HostWatchOut)
+def invite_phone_status(
+    watch_id: str,
+    request: Request,
+    _user: AppUser = Depends(get_current_user),
+):
+    """Ask the phone site whether this scan has been opened. The database password stays there."""
+    import httpx
+    from urllib.parse import quote
+
+    from app.config import get_settings
+
+    _reject_guest(request)
+    _reject_phone(request)
+    site = get_settings().phone_site.rstrip("/")
+    try:
+        response = httpx.get(f"{site}/api/hosted/invite/{quote(watch_id)}", timeout=15)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "The phone site could not be reached.") from exc
+    if response.status_code == 404:
+        return HostWatchOut(expired=True)
+    if response.status_code >= 400:
+        raise HTTPException(502, "The phone site did not answer the link.")
+    payload = response.json()
+    return HostWatchOut(
+        opened=bool(payload.get("opened")),
+        expired=bool(payload.get("expired")),
+        business_code=str(payload.get("business_code") or ""),
+        business_name=str(payload.get("business_name") or ""),
     )

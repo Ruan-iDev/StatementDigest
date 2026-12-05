@@ -42,10 +42,17 @@ export const mobileApi = {
       body: JSON.stringify({ code, business_name: businessName }),
     }),
   inviteHost: (businessName = "") =>
-    apiRequest<{ business_code: string; business_name: string; scan_url: string }>("/mobile/host/invite", {
-      method: "POST",
-      body: JSON.stringify({ business_name: businessName }),
-    }),
+    apiRequest<{ business_code: string; business_name: string; scan_url: string; watch: string }>(
+      "/mobile/host/invite",
+      {
+        method: "POST",
+        body: JSON.stringify({ business_name: businessName }),
+      },
+    ),
+  inviteStatus: (watch: string) =>
+    apiRequest<{ opened: boolean; expired: boolean; business_code: string; business_name: string }>(
+      `/mobile/host/invite/${encodeURIComponent(watch)}`,
+    ),
 };
 
 export type HostedPair = {
@@ -56,12 +63,35 @@ export type HostedPair = {
   business_name: string;
 };
 
+export type HostedDevice = {
+  business_code: string;
+  business_name: string;
+};
+
 export const hostedApi = {
   startPair: () => apiRequest<HostedPair>("/hosted/pair", { method: "POST", body: "{}" }),
   pairStatus: (id: string) => apiRequest<HostedPair>(`/hosted/pair/${encodeURIComponent(id)}`),
   login: (businessCode: string, username: string, password: string) =>
-    apiRequest<{ token: string; username: string; business_code: string }>("/hosted/login", {
+    apiRequest<{ token: string; username: string; business_code: string; business_name?: string }>("/hosted/login", {
       method: "POST",
+      credentials: "include",
       body: JSON.stringify({ business_code: businessCode, username, password }),
+    }),
+  noteOpened: (watch: string) =>
+    apiRequest<{ opened: boolean; business_code?: string; business_name?: string }>("/hosted/invite/opened", {
+      method: "POST",
+      credentials: "include",
+      body: JSON.stringify({ watch }),
+    }),
+  session: () =>
+    apiRequest<HostedDevice & { token: string; username: string }>("/hosted/session", { credentials: "include" }),
+  announce: () =>
+    apiRequest<{ ok: boolean }>("/hosted/announce", { method: "POST", credentials: "include", body: "{}" }),
+  device: () => apiRequest<HostedDevice>("/hosted/device", { credentials: "include" }),
+  remember: (businessCode: string) =>
+    apiRequest<HostedDevice>("/hosted/device", {
+      method: "POST",
+      credentials: "include",
+      body: JSON.stringify({ business_code: businessCode }),
     }),
 };

@@ -11,16 +11,21 @@ export default function MobileClientsPage() {
 
   useEffect(() => {
     let gone = false;
-    void practiceApi.parties
-      .list("client", false, undefined, 200)
-      .then((list) => {
-        if (!gone) setRows(list.filter((row) => !row.is_archived));
-      })
-      .catch((err: unknown) => {
-        if (!gone) setError(err instanceof Error ? err.message : "Could not load clients");
-      });
+    const pull = () => {
+      void practiceApi.parties
+        .list("client", false, undefined, 200)
+        .then((list) => {
+          if (!gone) setRows(list.filter((row) => !row.is_archived));
+        })
+        .catch((err: unknown) => {
+          if (!gone) setError(err instanceof Error ? err.message : "Could not load clients");
+        });
+    };
+    pull();
+    window.addEventListener("flow-mobile-reload", pull);
     return () => {
       gone = true;
+      window.removeEventListener("flow-mobile-reload", pull);
     };
   }, []);
 

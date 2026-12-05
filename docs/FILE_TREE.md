@@ -83,10 +83,16 @@ Flow/
 │   │   ├── rules/
 │   │   ├── profiles/
 │   │   ├── terms/
-│   │   └── practice/         # Thin routes only — UI lives in modules/practice
+│   │   ├── practice/         # Thin routes only — UI lives in modules/practice
+│   │   └── m/                # Phone Work Flow
+│   ├── public/
+│   │   ├── mobile.webmanifest
+│   │   ├── flow-phone-sw.js  # Home-screen install on the hosted phone site
+│   │   └── icon-192.png, icon-512.png, apple-touch-icon.png
 │   ├── modules/
 │   │   ├── registry.ts       # Enabled modules → sidebar + dashboard
-│   │   └── practice/         # Practice hub, libraries, project file
+│   │   ├── practice/         # Practice hub, libraries, project file
+│   │   └── mobile/           # Phone shell, sign-in, and home-screen prompt
 │   ├── components/
 │   │   ├── sidebar.tsx
 │   │   ├── bank-profile-wizard.tsx

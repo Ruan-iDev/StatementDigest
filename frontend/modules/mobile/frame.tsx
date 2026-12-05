@@ -10,7 +10,7 @@ import { useAuth } from "@/components/auth-provider";
 import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { mobileApi, type PhoneLink } from "@/modules/mobile/api";
+import { hostedApi, mobileApi, type PhoneLink } from "@/modules/mobile/api";
 import {
   biometricOfferReady,
   biometricSignInReady,
@@ -20,7 +20,9 @@ import {
   type StoredBiometric,
 } from "@/modules/mobile/biometric";
 import { MobileAdd } from "@/modules/mobile/add-menu";
+import { phonePath } from "@/modules/mobile/paths";
 import { HostedEntry } from "@/modules/mobile/hosted-entry";
+import { HomeScreenInstall, useInstalledApp } from "@/modules/mobile/home-screen";
 import { loadDevice, saveDeviceName } from "@/modules/mobile/device";
 
 type Phase = "checking" | "ask" | "pending" | "declined" | "needs-computer" | "open";
@@ -49,16 +51,20 @@ const NAV = [
 ];
 
 function navIsActive(href: string, pathname: string): boolean {
-  if (href === "/m") return pathname === "/m";
-  return pathname === href || pathname.startsWith(`${href}/`);
+  const path = phonePath(pathname);
+  if (href === "/m") return path === "/m";
+  return path === href || path.startsWith(`${href}/`);
 }
 
 function showAddButton(pathname: string): boolean {
+  const path = phonePath(pathname);
   return (
-    pathname === "/m/quotes" ||
-    pathname === "/m/invoices" ||
-    pathname === "/m/projects" ||
-    pathname === "/m/document"
+    path === "/m/clients" ||
+    path === "/m/quotes" ||
+    path === "/m/invoices" ||
+    path === "/m/projects" ||
+    path === "/m/project" ||
+    path === "/m/document"
   );
 }
 
@@ -223,6 +229,7 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
   const { theme, toggle } = useTheme();
   const { ready, authenticated, isGuest, logout } = useAuth();
   const time = useClock();
+  const installed = useInstalledApp();
   const splashStartedAt = useRef(Date.now());
   const [splashOn, setSplashOn] = useState(true);
   const [splashExiting, setSplashExiting] = useState(false);
@@ -266,7 +273,7 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
     } else if (trailRef.current[trailRef.current.length - 1] !== pathname) {
       trailRef.current.push(pathname);
     }
-    setCanStepBack(pathname !== "/m" || trailRef.current.length > 1);
+    setCanStepBack(phonePath(pathname) !== "/m" || trailRef.current.length > 1);
   }, [pathname]);
 
   function goBack() {
@@ -277,7 +284,7 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
       router.push(history[history.length - 1]);
       return;
     }
-    if (pathname === "/m") return;
+    if (phonePath(pathname) === "/m") return;
     trailRef.current = ["/m"];
     skipTrail.current = true;
     router.push("/m");
@@ -301,6 +308,7 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
     if (!authenticated) return;
     if (HOSTED_PHONE) {
       setPhase("open");
+      void hostedApi.announce().catch(() => undefined);
       return;
     }
     let gone = false;
@@ -429,19 +437,39 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
 
   const showWork = phase === "open" && !offerBiometric;
   const signedIn = ready && authenticated;
-  const showBack = signedIn && showWork && (pathname !== "/m" || canStepBack);
+  const showBack = signedIn && showWork && (phonePath(pathname) !== "/m" || canStepBack);
   const showAdd = signedIn && showWork && !splashOn && showAddButton(pathname);
 
   return (
     <MobileDbContext.Provider value={{ phase, markOpen: () => setPhase("open") }}>
-      <div className="fixed inset-0 z-10 flex items-center justify-center bg-background text-foreground min-[480px]:bg-muted min-[480px]:p-8">
-      <div className="relative flex h-full w-full flex-col overflow-hidden bg-background min-[480px]:h-[min(844px,100%)] min-[480px]:w-[390px] min-[480px]:rounded-[2.8rem] min-[480px]:border-[14px] min-[480px]:border-foreground/75 min-[480px]:shadow-2xl">
-        <div className="hidden shrink-0 items-center justify-between px-7 pb-1 pt-2 text-[12px] font-medium tabular-nums text-foreground/80 min-[480px]:flex">
+      <div
+        className={
+          installed
+            ? "fixed inset-0 z-10 flex bg-background text-foreground"
+            : "fixed inset-0 z-10 flex items-center justify-center bg-background text-foreground min-[480px]:bg-muted min-[480px]:p-8"
+        }
+      >
+      <div
+        className={
+          installed
+            ? "relative flex h-full w-full flex-col overflow-hidden bg-background"
+            : "relative flex h-full w-full flex-col overflow-hidden bg-background min-[480px]:h-[min(844px,100%)] min-[480px]:w-[390px] min-[480px]:rounded-[2.8rem] min-[480px]:border-[14px] min-[480px]:border-foreground/75 min-[480px]:shadow-2xl"
+        }
+      >
+        <div
+          className={
+            installed
+              ? "hidden"
+              : "hidden shrink-0 items-center justify-between px-7 pb-1 pt-2 text-[12px] font-medium tabular-nums text-foreground/80 min-[480px]:flex"
+          }
+        >
           <span className="w-12">{time}</span>
           <span className="h-[22px] w-[92px] rounded-full bg-foreground" aria-hidden />
           <span className="w-12" />
         </div>
-        <header className="grid grid-cols-[6.75rem_minmax(0,1fr)_6.75rem] items-center px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] min-[480px]:pt-1">
+        <header
+          className={`grid grid-cols-[6.75rem_minmax(0,1fr)_6.75rem] items-center px-2 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] ${installed ? "" : "min-[480px]:pt-1"}`}
+        >
           <div className="flex justify-start">
             {showBack ? (
               <button
@@ -480,7 +508,8 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
           </div>
         </header>
         <div className="relative z-20 min-h-0 flex-1">
-        <main className={`flex h-full min-h-0 flex-col overflow-y-auto px-4 ${showAdd ? "pb-12" : "pb-4"}`}>
+        <main className={`flex h-full min-h-0 flex-col overflow-y-auto px-4 ${showAdd ? "pb-24" : "pb-4"}`}>
+          {HOSTED_PHONE ? <HomeScreenInstall /> : null}
           {!ready ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -571,7 +600,7 @@ export function MobileFrame({ children }: { children: React.ReactNode }) {
               );
             })}
           </nav>
-        ) : (
+        ) : installed ? null : (
           <div className="hidden h-6 shrink-0 min-[480px]:block" aria-hidden />
         )}
         {splashOn ? <AppSplash contained exiting={splashExiting} /> : null}

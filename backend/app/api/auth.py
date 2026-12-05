@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -228,10 +228,15 @@ def guest_login():
 
 @router.post("/logout")
 def logout(
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     authorization: Optional[str] = Header(None),
 ):
-    token = _bearer_token(authorization)
+    from app.api.hosted import PHONE_SESSION_COOKIE, clear_phone_session_cookie
+
+    token = _bearer_token(authorization) or (request.cookies.get(PHONE_SESSION_COOKIE) or "").strip() or None
+    clear_phone_session_cookie(response, request)
     if not token:
         return {"message": "Logged out."}
     if is_guest_token(token):

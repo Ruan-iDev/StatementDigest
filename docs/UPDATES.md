@@ -1,28 +1,29 @@
 # App version & in-app updates
 
-> **Status (2026-11-17):** Current release **v2.1.6**. Footer version is live. **Settings → App updates is hidden** until the OTA/air-update channel is ready. Code remains in `frontend/components/app-updates-card.tsx`; re-enable from Settings when hosting is set up. Tracked in `docs/TODO.md`. Full changelog: [RELEASE_NOTES.md](./RELEASE_NOTES.md).
+> **Status (2026-12-03):** Current release **v2.1.17**. Footer version is live. **Settings → App updates is hidden** until the OTA/air-update channel is ready. Code remains in `frontend/components/app-updates-card.tsx`; re-enable from Settings when hosting is set up. Tracked in `docs/TODO.md`. Full changelog: [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 ## Version in the UI
 
 | Where | What |
 |-------|------|
-| **Footer (right)** | `v2.1.6` — always visible for tester feedback |
+| **Footer (right)** | `v2.1.17` — always visible for tester feedback |
 | **Settings → App updates** | Same version + **Check for updates** (hidden until OTA ready) |
-| **API `/api/health`** | `"version": "2.1.6"` (or `LEDGERFLOW_APP_VERSION`) |
+| **API `/api/health`** | `"version": "2.1.17"` (or `LEDGERFLOW_APP_VERSION`) |
 
-**Source of truth:** repo root file `VERSION` (one line, e.g. `2.1.6`).
+**Source of truth:** repo root file `VERSION` (one line, e.g. `2.1.17`).
 
 Bump it **before** every tester build:
 
 ```text
-VERSION          →  2.1.6
+VERSION          →  2.1.17
 ```
 
 `scripts/build-desktop.ps1` reads `VERSION` and injects:
 
 - `NEXT_PUBLIC_APP_VERSION` into the static UI  
 - `desktop/package.json` → Electron `app.getVersion()`  
-- Portable artifact name `Flow-<version>-Portable.exe`
+- Portable artifact name `Flow-<version>-Portable.exe`  
+- Setup installer `Flow-Setup-<version>.exe` when the script is run with `-Installer`
 
 ## How “Check for updates” works
 

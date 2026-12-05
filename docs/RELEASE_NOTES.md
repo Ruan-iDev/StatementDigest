@@ -6,6 +6,36 @@
 
 ---
 
+## v2.1.17 — 2026-12-03
+
+**Theme:** The phone opens full screen from the home screen.
+
+**Phone**
+- The public site is https://flow-phone-books.fly.dev/m/
+- Quotes, Invoices, Projects, and Clients have the plus again. An open project can add Notes, Costing, Quote, Invoice, RFQ, Expense, Wages, Traveling, Received payment, and Meeting
+- Wages and traveling use staff that already exist on the computer. An invoice needs a sales ledger set up on the computer
+- The phone remembers the linked business and the sign-in. The database password stays off the phone
+- After the splash, the site asks to add Flow to the home screen
+- On Android, tap **Add to home screen**. On iPhone, tap **Share**, then **Add to Home Screen**
+- **Not now** hides that prompt on this phone
+- The home-screen icon opens Flow full screen, without the browser bar
+- Sign-in stays the Flow username and password. The database password stays off the phone
+
+**Computer**
+- The installation checklist runs only on the launch the setup file starts. Later opens from the shortcut use the black splash and still wait 6 seconds
+- Settings → Database → **Connect a new device** shows **Scan this QR Code with your Phone**
+- The phone stores the business code from that scan. When the phone opens the code, the window closes and Devices says the phone is linked
+- The typed Phone site card is gone from the Database screen
+- **Connect another computer** stays the link for a second PC
+
+### Upgrade notes
+- Close Flow, then run `Flow-Setup-2.1.17.exe`. The setup is unsigned
+- Books stay in `Documents\LedgerFlow\Data`
+- The phone site is already on this version. The computer needs the new setup before it matches
+- This cut is on `main` as v2.1.17
+
+---
+
 ## v2.1.9 — 2026-12-01
 
 **Theme:** Phone Work Flow, approved from the computer.

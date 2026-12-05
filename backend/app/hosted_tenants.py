@@ -81,6 +81,16 @@ def _connect() -> sqlite3.Connection:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS invite_watches (
+            id TEXT PRIMARY KEY,
+            business_code TEXT NOT NULL,
+            opened_at TEXT,
+            expires_at TEXT NOT NULL
+        )
+        """
+    )
     return conn
 
 
@@ -231,25 +241,155 @@ def publish_invite(business_name: str, database_url: str) -> dict:
         try:
             existing = conn.execute("SELECT * FROM tenants WHERE database_url = ?", (url,)).fetchone()
             if existing is not None:
+                business_code = existing["business_code"]
                 if existing["business_name"] != name:
                     conn.execute(
                         "UPDATE tenants SET business_name = ? WHERE id = ?",
                         (name, existing["id"]),
                     )
-                    conn.commit()
-                return {"business_code": existing["business_code"], "business_name": name}
-            business_code = _fresh_business_code(conn)
-            conn.execute(
-                """
-                INSERT INTO tenants (business_code, business_name, database_url, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (business_code, name, url, _stamp(_now())),
-            )
+            else:
+                business_code = _fresh_business_code(conn)
+                conn.execute(
+                    """
+                    INSERT INTO tenants (business_code, business_name, database_url, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (business_code, name, url, _stamp(_now())),
+                )
+            watch = _insert_watch(conn, business_code)
             conn.commit()
-            return {"business_code": business_code, "business_name": name}
+            return {"business_code": business_code, "business_name": name, "watch": watch}
         finally:
             conn.close()
+
+
+def _insert_watch(conn: sqlite3.Connection, business_code: str) -> str:
+    watch_id = secrets.token_urlsafe(18)
+    expires = _now() + timedelta(minutes=_PAIR_MINUTES)
+    conn.execute(
+        "INSERT INTO invite_watches (id, business_code, opened_at, expires_at) VALUES (?, ?, NULL, ?)",
+        (watch_id, business_code, _stamp(expires)),
+    )
+    return watch_id
+
+
+def mark_business_opened(business_code: str) -> None:
+    """The phone reached this business. Close every scan the computer is still showing."""
+    cleaned = _clean_code(business_code)
+    if not cleaned:
+        return
+    now = _now()
+    with _LOCK:
+        conn = _connect()
+        try:
+            conn.execute(
+                """
+                UPDATE invite_watches
+                SET opened_at = ?
+                WHERE business_code = ? AND opened_at IS NULL AND expires_at > ?
+                """,
+                (_stamp(now), cleaned, _stamp(now)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def phone_session(token: str) -> dict | None:
+    """The sign-in kept in the phone cookie. Empty when the cookie is missing or finished."""
+    if not token:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT tenants.business_code, tenants.business_name, tenants.id, tenants.database_url,
+                   hosted_sessions.expires_at
+            FROM hosted_sessions
+            JOIN tenants ON tenants.id = hosted_sessions.tenant_id
+            WHERE hosted_sessions.token_hash = ?
+            """,
+            (hash_token(token),),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or _parse(row["expires_at"]) <= _now():
+        return None
+    from app.models import AppUser, AuthSession
+
+    engine = engine_for_tenant(int(row["id"]), row["database_url"])
+    db = sessionmaker(bind=engine)()
+    try:
+        sess = (
+            db.query(AuthSession)
+            .filter(
+                AuthSession.token_hash == hash_token(token),
+                AuthSession.revoked.is_(False),
+                AuthSession.expires_at > datetime.utcnow(),
+            )
+            .first()
+        )
+        if sess is None:
+            return None
+        user = db.query(AppUser).filter(AppUser.id == sess.user_id).first()
+        if user is None:
+            return None
+        return {
+            "token": token,
+            "username": user.username,
+            "business_code": row["business_code"],
+            "business_name": row["business_name"],
+        }
+    finally:
+        db.close()
+
+
+def note_phone_opened(watch_id: str) -> dict:
+    """The phone stored the business code. The computer is waiting on this row."""
+    watch_id = (watch_id or "").strip()
+    if not watch_id:
+        raise HostedLinkError("This link has expired. Scan the code again.", 404)
+    with _LOCK:
+        conn = _connect()
+        try:
+            row = conn.execute("SELECT * FROM invite_watches WHERE id = ?", (watch_id,)).fetchone()
+            if row is None or _parse(row["expires_at"]) <= _now():
+                raise HostedLinkError("This link has expired. Scan the code again.", 404)
+            if not row["opened_at"]:
+                conn.execute(
+                    "UPDATE invite_watches SET opened_at = ? WHERE id = ?",
+                    (_stamp(_now()), watch_id),
+                )
+                conn.commit()
+        finally:
+            conn.close()
+    return invite_watch_status(watch_id)
+
+
+def invite_watch_status(watch_id: str) -> dict:
+    conn = _connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT invite_watches.opened_at, invite_watches.expires_at,
+                   tenants.business_code, tenants.business_name
+            FROM invite_watches
+            JOIN tenants ON tenants.business_code = invite_watches.business_code
+            WHERE invite_watches.id = ?
+            """,
+            ((watch_id or "").strip(),),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise HostedLinkError("This link has expired. Scan the code again.", 404)
+    expired = not row["opened_at"] and _parse(row["expires_at"]) <= _now()
+    return {
+        "opened": bool(row["opened_at"]),
+        "expired": expired,
+        "business_code": row["business_code"],
+        "business_name": row["business_name"],
+    }
 
 
 def _fresh_business_code(conn: sqlite3.Connection) -> str:
@@ -268,6 +408,17 @@ def _tenant_by_code(business_code: str) -> sqlite3.Row | None:
         return conn.execute("SELECT * FROM tenants WHERE business_code = ?", (cleaned,)).fetchone()
     finally:
         conn.close()
+
+
+def public_business(business_code: str) -> dict | None:
+    """The phone may remember this code. The database address stays on the host."""
+    tenant = _tenant_by_code(business_code)
+    if tenant is None:
+        return None
+    return {
+        "business_code": tenant["business_code"],
+        "business_name": tenant["business_name"],
+    }
 
 
 def engine_for_tenant(tenant_id: int, database_url: str) -> Engine:
@@ -336,6 +487,7 @@ def login_tenant(business_code: str, username: str, password: str, user_agent: s
     finally:
         db.close()
     remember_session(token, tenant["business_code"])
+    mark_business_opened(tenant["business_code"])
     return {
         "token": token,
         "username": signed_in,

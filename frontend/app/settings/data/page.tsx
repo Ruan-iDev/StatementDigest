@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { api, type CloudLinkStatus, type LocalDataInfo } from "@/lib/api";
 import { PhoneQrLink } from "@/components/phone-qr-link";
-import { PhoneSiteLink } from "@/components/phone-site-link";
 import { mobileApi, type LinkedDevice, type PhoneLink } from "@/modules/mobile/api";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -42,6 +41,7 @@ export default function DatabaseSettingsPage() {
   const [linking, setLinking] = useState(false);
   const [connectingDevice, setConnectingDevice] = useState(false);
   const [showPhoneCode, setShowPhoneCode] = useState(false);
+  const [phoneLinked, setPhoneLinked] = useState(false);
   const [savingMode, setSavingMode] = useState(false);
   const [devices, setDevices] = useState<LinkedDevice[]>([]);
   const [waiting, setWaiting] = useState<PhoneLink[]>([]);
@@ -266,8 +266,6 @@ export default function DatabaseSettingsPage() {
         </button>
       </div>
 
-      {process.env.NEXT_PUBLIC_FLOW_HOSTED === "1" ? null : <PhoneSiteLink ready={Boolean(cloud?.live)} />}
-
       <Card className="border-2">
         <CardHeader>
           <CardTitle>Devices</CardTitle>
@@ -336,9 +334,12 @@ export default function DatabaseSettingsPage() {
             <QrCode className="mr-1.5 h-3.5 w-3.5" />
             Connect a new device
           </Button>
+          {phoneLinked ? (
+            <p className="text-sm">The phone is linked. Sign in on the phone with the Flow username and password.</p>
+          ) : null}
           <p className="text-xs text-muted-foreground">
-            Scan the code with the phone. Flow opens and fills in the business code. Sign in there with the
-            Flow username and password.
+            Scan the code with the phone. The window closes when the phone is linked. Sign in on the phone with
+            the Flow username and password.
           </p>
           <Button
             type="button"
@@ -422,7 +423,15 @@ export default function DatabaseSettingsPage() {
         </Card>
       ) : null}
 
-      <PhoneQrLink open={showPhoneCode} onClose={() => setShowPhoneCode(false)} ready={Boolean(cloud?.live)} />
+      <PhoneQrLink
+        open={showPhoneCode}
+        onClose={() => setShowPhoneCode(false)}
+        ready={Boolean(cloud?.live)}
+        onLinked={() => {
+          setPhoneLinked(true);
+          setShowPhoneCode(false);
+        }}
+      />
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {message && (

@@ -222,7 +222,7 @@
           <p id="quote" class="quote"></p>
         </div>
       </div>
-      <section class="setup" aria-label="Setup progress">
+      <section class="setup" id="setup" hidden aria-label="Setup progress">
         <div class="bar" aria-hidden="true"><div id="barFill" class="bar-fill"></div></div>
         <ol id="steps" class="steps" aria-live="polite"></ol>
       </section>
@@ -252,6 +252,7 @@
       const closeBtn = document.getElementById("closeBtn");
       const stepsEl = document.getElementById("steps");
       const barFill = document.getElementById("barFill");
+      const setupEl = document.getElementById("setup");
 
       const FALLBACK_STEPS = [
         { step: 1, id: "computer", label: "Checking this computer", state: "working" },
@@ -322,13 +323,23 @@
         showQuote();
       });
 
-      renderSteps(FALLBACK_STEPS);
+      function applyBoot(payload) {
+        const show = !!(payload && payload.show);
+        const steps = payload && payload.steps;
+        if (!show) {
+          setupEl.hidden = true;
+          return;
+        }
+        setupEl.hidden = false;
+        renderSteps(steps);
+      }
+
       const desktop = window.ledgerflowDesktop;
       if (desktop && desktop.getBootProgress) {
-        desktop.getBootProgress().then(renderSteps).catch(() => {});
+        desktop.getBootProgress().then(applyBoot).catch(() => {});
       }
       if (desktop && desktop.onBootProgress) {
-        desktop.onBootProgress(renderSteps);
+        desktop.onBootProgress(applyBoot);
       }
 
       window.setInterval(showQuote, 6500);
