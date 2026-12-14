@@ -22,11 +22,11 @@ If a chat/session drops, start here and continue from `TODO.md` + root `devlog.m
 | [DISCLAIMER_AND_LIABILITY.md](./DISCLAIMER_AND_LIABILITY.md) | Upload Accept gate + acceptance audit | Disclaimer / legal UX |
 | [../devlog.md](../devlog.md) | Daily hours + session narrative | End of each work day |
 
-**Last documentation pass:** 2026-12-05 · v2.1.17 phone home screen and project adds in [RELEASE_NOTES.md](./RELEASE_NOTES.md). Shipped setup is **v2.1.17**, committed on `main`.
+**Last documentation pass:** 2026-12-14 · v2.1.19 Cloudflare phone on the iDev account in [RELEASE_NOTES.md](./RELEASE_NOTES.md). Shipped setup is **v2.1.19**.
 
 ## Quick resume (next session)
 
-1. Read **[RELEASE_NOTES.md](./RELEASE_NOTES.md)** (v2.1.17 setup)  
+1. Read **[RELEASE_NOTES.md](./RELEASE_NOTES.md)** (v2.1.19 setup) and the 2026-12-14 entry in the root [devlog](../devlog.md)  
 2. Read **Next phase** in [TODO.md](./TODO.md)  
 3. **(1)** Capture Discovery Personal multi-statement data  
 4. **(2)** Calibrate Reporting against real numbers  
@@ -34,7 +34,7 @@ If a chat/session drops, start here and continue from `TODO.md` + root `devlog.m
 6. Do **not** edit locked parsers for another bank — [PARSER_STABILITY.md](./PARSER_STABILITY.md)  
 7. Work Flow lives on **`feature/practice-module`** — [MODULES.md](./MODULES.md)  
 8. Cabinet Flow brief is [CABINET_FLOW.md](./CABINET_FLOW.md). Resume at [Hand placement, 2026-11-19](./CABINET_FLOW.md#hand-placement-2026-11-19). Stone Flow jobcards use that same cutting report. Pricing was not changed.
-9. **2026-12-03** phone home screen is in the root [devlog](../devlog.md) and [RELEASE_NOTES.md](./RELEASE_NOTES.md). Close Flow before running `Flow-Setup-2.1.17.exe`. The installed app holds ports 3470 and 8470. Leave it running unless a new setup is being installed.  
+9. **2026-12-14** the phone link is the Cloudflare app in `phone-cloud/`, published at https://flow-phone.ruan-7a3.workers.dev for ruan@idevconsulting.dev. Close Flow before running `Flow-Setup-2.1.19.exe`. The installed app holds ports 3470 and 8470. Leave it running unless a new setup is being installed. Do not use port 3000.
 
 ## Parser lock snapshot
 

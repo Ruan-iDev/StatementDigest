@@ -1,6 +1,6 @@
 # TODO — living backlog
 
-**Last updated:** 2026-12-09 · **App version: 2.1.17** · phone site image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. Setup `desktop/dist/Flow-Setup-2.1.17.exe` rebuilt. This cut is committed on `main`. Ledger-id collision is an open fix below.  
+**Last updated:** 2026-12-14 · **App version: 2.1.19** · phone site https://flow-phone.ruan-7a3.workers.dev on the iDev Consulting Cloudflare account (ruan@idevconsulting.dev). Setup `desktop/dist/Flow-Setup-2.1.19.exe`. Ledger-id collision is still an open fix below. The safety net that skips a taken id is in this setup. The lasting counter fix is not.
 **How to use:** Move items between sections as work finishes. Add new items from product conversations. After any session, update **Status snapshot**.  
 **Release notes:** [RELEASE_NOTES.md](./RELEASE_NOTES.md)
 
@@ -11,7 +11,7 @@
 | Area | Status |
 |------|--------|
 | Local app run (FE + BE) | Working on **UI :3470 / API :8470** (`run.py` default **no auto-reload** — set `LEDGERFLOW_RELOAD=1` for watch mode) |
-| Setup installer | **v2.1.17** `desktop/dist/Flow-Setup-2.1.17.exe` rebuilt 2026-12-04 13:36 (unsigned, about 117.9 MB). It includes the phone plus and the one-time install checks. Close Flow before running it. Books stay in `Documents\LedgerFlow\Data` |
+| Setup installer | **v2.1.19** `desktop/dist/Flow-Setup-2.1.19.exe` built 2026-12-14 10:52 (unsigned, about 117.9 MB). Close Flow before running it. Books stay in `Documents\LedgerFlow\Data`. Connect a new device after install so the QR uses the iDev phone address |
 | Work Flow · costing / print | **Shipped in v2.1.3** — Project Flow + Costing Sheet, wages/expense highlights, print preview (white paper), traveling, absences |
 | Soft grey + neon hub UI | Done |
 | Auth (login / guest / first-time setup) | Done v1.3 |
@@ -29,7 +29,7 @@
 | P&L / PDF letterhead | Partial — polish after real data |
 | Product docs in `docs/` | Living — refreshed 2026-09-16 |
 | **Cabinet Flow** (new module) | Production desk open 2026-10-02. Jobcard still coming soon — [CABINET_FLOW.md](./CABINET_FLOW.md) |
-| **Phone Work Flow** | Live at https://flow-phone-books.fly.dev/m/ image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. The plus creates clients, quotes, invoices, projects, and the same project-trail kinds as the computer. The phone remembers the business and the sign-in. The older one-device lock and usage meters below are still unbuilt |
+| **Phone Work Flow** | Live at https://flow-phone.ruan-7a3.workers.dev. Source is `phone-cloud/`. Worker version `8bbdb320-a032-4daa-8bb8-ffc7d1b48781`. Account ruan@idevconsulting.dev, id `7a38da1af0a8fe0163f585798d31c76a`. KV binding `LINKS` id `14775c2ab0f745bdb7568e1397c24234`. The computer default `phone_site` is that address. After Flow sign-in the phone chooses a profile. A new quote or invoice is a one-line draft for that profile. PDFs, costing, wages, travel, RFQ, and meetings are not on this phone yet. Fly at https://flow-phone-books.fly.dev/m/ is no longer the computer’s link. The Constructive Image worker was left online. The one-device lock and usage meters below are still unbuilt |
 | **Cloud sync (dev source, 2026-11-23)** | Working file stays local SQLite. Changed rows sync in the background. Login and logout wait on a full check. Offline quote, invoice, and RFQ numbers use an `s-` tag. **Not in the v2.1.6 exe** |
 
 ---
@@ -46,13 +46,13 @@ What happened: Icon Pools was created on 7 December with its Ledger Flow account
 - [ ] On startup, if a counter’s next id is already in the table, move it past the highest id still inside the block before anyone saves.
 - [ ] A save that hits a taken id must step past it. It must not roll back onto that same id.
 - [ ] Same check for any other insert that writes a synced table without going through the id block.
-- [ ] `cloud_sync._free_assigned_id` is only a source safety net. It is not in Flow-Setup-2.1.17. Do not treat it as this fix.
+- [ ] `cloud_sync._free_assigned_id` is only a source safety net. It is included in Flow-Setup-2.1.19. Do not treat it as this fix.
 
 ---
 
 ## Next big move — Go Mobile/Online
 
-Locked with the owner on 2026-10-07. The one-device lock and the usage meters in this section are still unbuilt. The hosted phone Work Flow is a separate path and shipped in v2.1.17. See [RELEASE_NOTES.md](./RELEASE_NOTES.md).
+Locked with the owner on 2026-10-07. The one-device lock and the usage meters in this section are still unbuilt. The hosted phone is the Cloudflare app in v2.1.19. See [RELEASE_NOTES.md](./RELEASE_NOTES.md).
 
 **2026-11-23, in the dev server only.** The working file on this PC is still local SQLite (`Documents\LedgerFlow\Data\ledgerflow.db`). When the Supabase link is live, changed rows copy in the background about every 10 minutes. A newer stamp wins. Do not upload the whole file on each sync, and do not send ordinary requests to Postgres. The installed v2.1.6 exe still reads Supabase directly and stays slow until the next desktop build. Details and the resume point are in the root [devlog](../devlog.md) for 2026-11-23.
 
@@ -242,8 +242,8 @@ Full write-up: [CABINET_FLOW.md](./CABINET_FLOW.md). Hand placement on the share
 - [x] NSIS setup installer (`Flow-Setup-<version>.exe`). macOS and Linux are still later  
 - [ ] **Air / OTA updates** — re-enable Settings → App updates (`AppUpdatesCard`), host `latest.json` + channel URL, document publish flow (`docs/UPDATES.md`). UI is implemented but **hidden** until ready.  
 
-**B — Mobile application** — the hosted phone site is in v2.1.17. An installable store app is still open.  
-- [x] Hosted Work Flow at `/m`: quotes, invoices, projects, clients, and reports. Sign-in is the Flow username and password. Add to the home screen for a full-screen icon  
+**B — Mobile application** — the computer’s phone link is the Cloudflare app in v2.1.19 (`phone-cloud/`). An installable store app is still open. The older Fly site at `/m` is not the link.  
+- [x] Hosted phone: sign-in, profile switch, clients, quotes, invoices, and projects. A new quote or invoice is a one-line draft. PDFs and the full project trail are still to come  
 - [ ] **Android APK** first (sideload / internal testing); not “any phone” until iOS too  
 - [ ] iOS = separate build (App Store / TestFlight) — **cannot** ship as `.apk`  
 - [ ] Mobile UX pass: big taps, upload from files/camera  

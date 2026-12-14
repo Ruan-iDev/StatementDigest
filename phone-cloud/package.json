@@ -1,0 +1,19 @@
+{
+  "name": "flow-phone-cloud",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "postgres": "^3.4.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251214.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.54.0"
+  }
+}

@@ -6,6 +6,46 @@
 
 ---
 
+## v2.1.19 — 2026-12-14
+
+**Theme:** The phone link is on the iDev Consulting Cloudflare account.
+
+**Phone**
+- The public site is https://flow-phone.ruan-7a3.workers.dev on the iDev Consulting account ruan@idevconsulting.dev
+- Source is `phone-cloud/`. The database address stays in Cloudflare KV. The phone never receives it
+- After sign-in, choose a profile. The first profile opens with the Flow sign-in. Any other profile asks for that profile’s username and password
+- A new quote or invoice is a draft with one line and uses that profile’s number, including a client invoice prefix when that client has one
+- Connect a new device again after installing this setup. The Constructive Image address is no longer the one the computer uses
+
+**Computer**
+- Edit client includes “Override default Invoice Numbers With Custom Labels (This Client Only)”
+- Financial year and default currency stay on Company details
+
+### Upgrade notes
+- Close Flow, then run `Flow-Setup-2.1.19.exe`. The setup is unsigned
+- Books stay in `Documents\LedgerFlow\Data`
+
+---
+
+## v2.1.18 — 2026-12-14
+
+**Theme:** The computer’s phone link opens the Cloudflare phone, and that phone can change profile.
+
+**Phone**
+- The public site is https://flow-phone.constructiveimage.workers.dev
+- After sign-in, choose a profile. The first profile opens with the Flow sign-in. Any other profile asks for that profile’s username and password
+- Clients, quotes, invoices, and projects are only that profile’s
+- A new quote or invoice on the phone uses that profile’s number, and a client invoice prefix when that client has one
+
+**Computer**
+- Connect a new device sends the phone to the Cloudflare site. The database password stays off the phone
+
+### Upgrade notes
+- Close Flow, then run `Flow-Setup-2.1.18.exe`. The setup is unsigned
+- Books stay in `Documents\LedgerFlow\Data`
+
+---
+
 ## v2.1.17 — 2026-12-03
 
 **Theme:** The phone opens full screen from the home screen.

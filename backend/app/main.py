@@ -279,7 +279,7 @@ def health():
     # Keep in sync with repo root VERSION (desktop builds may set LEDGERFLOW_APP_VERSION).
     import os
 
-    version = (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.17").strip() or "2.1.17"
+    version = (os.environ.get("LEDGERFLOW_APP_VERSION") or "2.1.19").strip() or "2.1.19"
 
     return {
         "status": "ok",

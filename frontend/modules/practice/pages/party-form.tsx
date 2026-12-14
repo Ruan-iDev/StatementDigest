@@ -37,7 +37,15 @@ const empty: PartyWrite = {
   vat_number: "",
   business_registration_number: "",
   notes: "",
+  invoice_prefix_override: false,
+  invoice_prefix: "",
 };
+
+function invoicePrefixPreview(raw: string): string {
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!/^[A-Z][A-Z0-9]{0,11}$/.test(cleaned)) return "";
+  return `${cleaned}-1`;
+}
 
 export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) {
   const noun = kind === "client" ? "client" : "supplier";
@@ -66,6 +74,8 @@ export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) 
         vat_number: initial.vat_number || "",
         business_registration_number: initial.business_registration_number || "",
         notes: initial.notes || "",
+        invoice_prefix_override: Boolean(initial.invoice_prefix_override),
+        invoice_prefix: initial.invoice_prefix || "",
       });
     } else {
       setForm(empty);
@@ -95,6 +105,19 @@ export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) 
     try {
       setError(null);
       const clean = { ...form, name: form.name.trim() };
+      if (kind === "client") {
+        const preview = invoicePrefixPreview(clean.invoice_prefix || "");
+        if (clean.invoice_prefix_override && !preview) {
+          setError("Enter an invoice prefix of letters and numbers, for example SITE.");
+          setBusy(false);
+          return;
+        }
+        clean.invoice_prefix_override = Boolean(clean.invoice_prefix_override);
+        clean.invoice_prefix = preview ? preview.slice(0, -2) : "";
+      } else {
+        delete clean.invoice_prefix_override;
+        delete clean.invoice_prefix;
+      }
       await onSave(
         clean,
         kind === "supplier" ? { file: logoFile, remove: removeLogo && !logoFile } : undefined
@@ -162,6 +185,37 @@ export function PartyFormModal({ open, kind, initial, onClose, onSave }: Props) 
                 </Button>
               )}
             </div>
+          </div>
+        )}
+        {kind === "client" && (
+          <div className="sm:col-span-2 rounded-lg border border-[hsl(var(--neon-amber)/0.45)] px-3 py-3">
+            <label className="flex cursor-pointer items-start gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-[hsl(var(--neon-amber))]"
+                checked={Boolean(form.invoice_prefix_override)}
+                onChange={(e) => set("invoice_prefix_override", e.target.checked)}
+              />
+              <span>Override default Invoice Numbers With Custom Labels (This Client Only)</span>
+            </label>
+            {form.invoice_prefix_override && (
+              <div className="mt-3 max-w-sm space-y-1.5 pl-6">
+                <Label htmlFor="client-invoice-prefix">Invoice Prefix</Label>
+                <Input
+                  id="client-invoice-prefix"
+                  value={form.invoice_prefix || ""}
+                  maxLength={20}
+                  className="font-mono uppercase"
+                  placeholder="SITE"
+                  onChange={(e) => set("invoice_prefix", e.target.value.toUpperCase())}
+                />
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  {invoicePrefixPreview(form.invoice_prefix || "")
+                    ? `A new invoice is numbered ${invoicePrefixPreview(form.invoice_prefix || "")}, then the next number. Invoices already issued keep their numbers. Save changes to turn this on.`
+                    : "Use letters and numbers, for example SITE. The first new invoice is then SITE-1."}
+                </p>
+              </div>
+            )}
           </div>
         )}
         <div className="space-y-1.5">

@@ -1,6 +1,6 @@
 # File tree — what does what
 
-**Last updated:** 2026-09-02 · app v2.1.0 (reserved local ports 3470 / 8470)  
+**Last updated:** 2026-12-14 · app v2.1.19. The phone the computer links to is `phone-cloud/`. Reserved local ports stay 3470 / 8470. Do not use port 3000.
 
 Only project-owned paths (not `node_modules` / `.venv` contents).
 
@@ -23,6 +23,11 @@ Flow/
 │   ├── CABINET_FLOW.md       # Living Cabinet Flow brief (2026-09-30, no code)
 │   ├── AIBrainSelfTrain.md
 │   └── DISCLAIMER_AND_LIABILITY.md
+│
+├── phone-cloud/              # Cloudflare phone. Worker name flow-phone
+│   ├── wrangler.toml         # iDev account id and KV binding LINKS
+│   ├── src/                  # Sign-in, profile switch, computer link, documents
+│   └── public/               # Phone screens (app.js, app.css, index.html)
 │
 ├── backend/                  # FastAPI API + parsing + DB access
 │   ├── run.py                # uvicorn :8470 (reload via LEDGERFLOW_RELOAD=1)

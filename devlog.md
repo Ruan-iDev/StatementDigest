@@ -7,7 +7,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 |--------|------:|
 | **Total hours (all days)** | **~40+** (estimate across multi-session desktop product work) |
 | **Days logged** | 2+ |
-| **Last updated** | 2026-12-09 · ledger-id collision parked as a fix |
+| **Last updated** | 2026-12-14 · v2.1.19 Cloudflare phone on the iDev account |
 
 ---
 
@@ -21,6 +21,25 @@ Hours are **focused development time** for that calendar day (design + build + d
 ---
 
 ## Log
+
+### 2026-12-14
+
+**Hours:** not clocked  
+**Who:** Solo  
+**Shipped:** **v2.1.19** `desktop/dist/Flow-Setup-2.1.19.exe` (unsigned, about 117.9 MB, 10:52). Phone site https://flow-phone.ruan-7a3.workers.dev. Worker version `8bbdb320-a032-4daa-8bb8-ffc7d1b48781`. Account ruan@idevconsulting.dev, id `7a38da1af0a8fe0163f585798d31c76a`.
+
+Resume in [docs/TODO.md](docs/TODO.md) and [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
+
+- The phone the computer links to is the Cloudflare Worker in `phone-cloud/`, not Fly and not the Constructive Image account. `backend/app/config.py` `phone_site` is `https://flow-phone.ruan-7a3.workers.dev`. Connect a new device must be scanned again after installing 2.1.19
+- The computer sends the Supabase URL to `POST /api/hosted/invite`. Cloudflare KV binding `LINKS` (id `14775c2ab0f745bdb7568e1397c24234`) stores it. The phone only gets the business code in cookie `flow_phone_business`. A `postgresql+psycopg://` URL is normalized to `postgresql://`
+- Do not rename the workers.dev subdomain `ruan-7a3`. That account already hosts the worker `infinite-letters`
+- The Constructive Image worker at https://flow-phone.constructiveimage.workers.dev was left online. Its Wrangler login was saved locally as `default.constructiveimage.toml` and is not in git. Fly at https://flow-phone-books.fly.dev/m/ is no longer the computer’s link
+- After the Flow sign-in, the phone lists profiles. Cookie `flow_phone_profile` stores the choice. The first profile opens with the Flow sign-in. Any other profile asks for its workspace username and password, checked with the same scrypt as the computer. Lists and writes stay on that profile
+- A new quote or invoice on this phone is a draft with one line. It uses that profile’s number sequence, and a client invoice prefix when that client has the override on. PDFs, costing, wages, travel, RFQ, and meetings are not on this phone yet
+- On the computer, Edit client has the tick “Override default Invoice Numbers With Custom Labels (This Client Only)”. Financial year and default currency are on Work Flow → Configuration → Company details. Issued invoices keep their numbers
+- The ledger-id safety net from 9 December is in this setup. The lasting counter fix in [docs/TODO.md](docs/TODO.md) is still open
+- Installers are not committed. `desktop/dist/` and `desktop/dist-next/` stay out of git. Close Flow, then run `Flow-Setup-2.1.19.exe`. Books stay in `Documents\LedgerFlow\Data`
+- Local ports stay UI 3470 and API 8470. Do not use port 3000
 
 ### 2026-12-09
 

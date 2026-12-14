@@ -1,6 +1,6 @@
 {
   "name": "ledgerflow-frontend",
-  "version": "2.1.17",
+  "version": "2.1.19",
   "private": true,
   "scripts": {
     "dev": "next dev -p 3470",

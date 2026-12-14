@@ -1,0 +1,23 @@
+name = "flow-phone"
+account_id = "7a38da1af0a8fe0163f585798d31c76a"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# The phone screens and the API share this address. The database password
+# stays in the Hyperdrive secret, not in the phone.
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true
+
+# The computer sends the database address here. The phone never receives it.
+[[kv_namespaces]]
+binding = "LINKS"
+id = "14775c2ab0f745bdb7568e1397c24234"
+
+# Optional. A linked computer supplies its own Supabase address, so this is
+# not required for the phone link.
+# [[hyperdrive]]
+# binding = "HYPERDRIVE"
+# id = ""

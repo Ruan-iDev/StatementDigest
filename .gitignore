@@ -12,6 +12,7 @@ frontend/.next/
 frontend/out/
 desktop/node_modules/
 desktop/dist/
+desktop/dist-next/
 desktop/resources/
 
 # PyInstaller / packaging

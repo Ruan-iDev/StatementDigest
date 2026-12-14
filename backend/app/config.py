@@ -240,7 +240,7 @@ class Settings(BaseSettings):
     # on that host after their computer links it. The phone never receives it.
     hosted: bool = False
     ui_dir: str = ""
-    phone_site: str = "https://flow-phone-books.fly.dev"
+    phone_site: str = "https://flow-phone.ruan-7a3.workers.dev"
 
     class Config:
         env_prefix = "LEDGERFLOW_"

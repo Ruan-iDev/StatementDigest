@@ -22,7 +22,7 @@ When a chat or session drops, **continue from these files** — they are the sou
 
 ### Current release
 
-**v2.1.17** setup (`desktop/dist/Flow-Setup-2.1.17.exe`) — see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md). The phone site is https://flow-phone-books.fly.dev/m/ .
+**v2.1.19** setup (`desktop/dist/Flow-Setup-2.1.19.exe`) — see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md). The phone site is https://flow-phone.ruan-7a3.workers.dev on the iDev Consulting Cloudflare account. The computer keeps local SQLite and syncs to Supabase. The phone reads that cloud copy. The database password stays off the phone.
 
 ### Next phase (after v1.4.0)
 
@@ -63,6 +63,7 @@ When a chat or session drops, **continue from these files** — they are the sou
 │   ├── requirements.txt
 │   └── run.py
 ├── frontend/         # Next.js UI
+├── phone-cloud/      # Cloudflare phone (Worker + static screens)
 ├── data/             # SQLite DB + uploads (local only)
 ├── samples/          # Sample FNB CSV for testing
 ├── scripts/          # start-backend.ps1 / start-frontend.ps1
