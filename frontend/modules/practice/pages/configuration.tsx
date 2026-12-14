@@ -10,6 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ToggleSwitch } from "@/components/ui/toggle-switch";
+import { api } from "@/lib/api";
+import { CurrencySelect } from "@/components/currency-select";
 import { practiceApi } from "@/modules/practice/lib/api";
 import type {
   DocumentKind,
@@ -17,6 +19,21 @@ import type {
   PracticeLedger,
   PracticeTemplate,
 } from "@/modules/practice/lib/types";
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
 
 type ConfigPanel = "home" | "company" | "documents" | "ledgers";
 
@@ -139,6 +156,8 @@ export function PracticeConfigurationPage() {
   const [invoices, setInvoices] = useState<PracticeTemplate>(emptyTemplate("invoice"));
   const [vatEnabled, setVatEnabled] = useState(false);
   const [vatRate, setVatRate] = useState("15");
+  const [fyStartMonth, setFyStartMonth] = useState("3");
+  const [currency, setCurrency] = useState("ZAR");
   const [useProfile, setUseProfile] = useState(false);
   const [issuer, setIssuer] = useState<PracticeIssuer>({});
   const [profileIssuer, setProfileIssuer] = useState<PracticeIssuer>({});
@@ -155,11 +174,16 @@ export function PracticeConfigurationPage() {
   const [editLedgerType, setEditLedgerType] = useState<"income" | "expense">("expense");
 
   async function load() {
-    const [brand, ledgerList] = await Promise.all([
+    const [brand, ledgerList, appSettings] = await Promise.all([
       practiceApi.branding.get(),
       practiceApi.ledgers.list(undefined, true).catch(() => [] as PracticeLedger[]),
+      api.settings.get().catch(() => null),
     ]);
     setLedgers(ledgerList);
+    if (appSettings) {
+      setFyStartMonth(String(appSettings.fy_start_month || 3));
+      setCurrency(appSettings.currency || "ZAR");
+    }
     setQuotes(brand.quotes);
     setInvoices(brand.invoices);
     setVatEnabled(Boolean(brand.vat_enabled));
@@ -217,6 +241,24 @@ export function PracticeConfigurationPage() {
       setMessage("Logo saved — used on quotes, invoices, and project statements");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Could not upload logo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveFinancial() {
+    setBusy(true);
+    try {
+      setError(null);
+      const next = await api.settings.update({
+        fy_start_month: Number(fyStartMonth),
+        currency,
+      });
+      setFyStartMonth(String(next.fy_start_month || 3));
+      setCurrency(next.currency || "ZAR");
+      setMessage("Financial year and currency saved");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Could not save financial year and currency");
     } finally {
       setBusy(false);
     }
@@ -380,7 +422,9 @@ export function PracticeConfigurationPage() {
           >
             <Building2 className="mb-2 h-5 w-5 text-[hsl(var(--neon-cyan))]" />
             <p className="font-semibold">Company details</p>
-            <p className="mt-1 text-xs text-muted-foreground">Your details, logo, and VAT.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Your details, logo, VAT, financial year, and currency.
+            </p>
           </button>
           <button
             type="button"
@@ -561,6 +605,44 @@ export function PracticeConfigurationPage() {
               </Button>
             )}
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="section-panel neon-amber border-2">
+        <CardHeader>
+          <CardTitle>Financial year and currency</CardTitle>
+          <CardDescription>
+            Reports in this workspace run from this month, and money uses this currency. Work Flow
+            and Ledger Flow share these.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Financial year start month</Label>
+              <Select
+                value={fyStartMonth}
+                onChange={(e) => setFyStartMonth(e.target.value)}
+              >
+                {MONTHS.map((month, index) => (
+                  <option key={month} value={index + 1}>
+                    {month}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <CurrencySelect
+              value={currency}
+              onChange={setCurrency}
+              label="Default currency"
+            />
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            South Africa usually starts in March and uses ZAR.
+          </p>
+          <Button type="button" onClick={() => void saveFinancial()} disabled={busy}>
+            Save financial year and currency
+          </Button>
         </CardContent>
       </Card>
 

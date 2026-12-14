@@ -7,7 +7,7 @@ Hours are **focused development time** for that calendar day (design + build + d
 |--------|------:|
 | **Total hours (all days)** | **~40+** (estimate across multi-session desktop product work) |
 | **Days logged** | 2+ |
-| **Last updated** | 2026-12-05 · v2.1.17 committed and pushed to `main` |
+| **Last updated** | 2026-12-09 · ledger-id collision parked as a fix |
 
 ---
 
@@ -21,6 +21,19 @@ Hours are **focused development time** for that calendar day (design + build + d
 ---
 
 ## Log
+
+### 2026-12-09
+
+**Hours:** not clocked  
+**Who:** Solo  
+**Shipped:** no. Version stays **2.1.17**. The installed setup was left as it is.
+
+Resume in [docs/TODO.md](docs/TODO.md) under **Fix to do — a new ledger must always save**.
+
+- Saving a new ledger on a project paper trail failed. The next sync id was 145, and Salary / Wages on Icon Pools was already stored as practice ledger 145. Ids 146–164 were the rest of that copied chart. The failed save put the counter back on 145, so every retry failed the same way.
+- The copy runs at startup in `backend/app/modules/practice/migrate.py` (`_import_workflow_ledgers`). It writes the rows and lets SQLite pick the id. It does not take a number from `flow_id_counter`. Icon Pools and its Ledger Flow accounts were created on 7 December. The copy ran on 9 December at 06:50.
+- This PC’s counter was moved from 145 to 165 so the open app could save. Panel Edit then stored as id 165. That is a repair of this file, not the fix.
+- Source has a safety net in `cloud_sync._free_assigned_id` that skips a taken id. Tests: `test_assigned_id_skips_a_row_already_in_the_block` and `test_full_id_block_still_saves_the_row`. That net is not in the installed setup, and it is not the finished fix.
 
 ### 2026-12-04
 

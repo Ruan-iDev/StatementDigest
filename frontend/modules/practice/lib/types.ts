@@ -84,6 +84,8 @@ export type PracticeParty = {
   business_registration_number: string | null;
   notes: string | null;
   has_logo?: boolean;
+  invoice_prefix_override?: boolean;
+  invoice_prefix?: string | null;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
@@ -811,6 +813,8 @@ export type PartyWrite = {
   vat_number?: string | null;
   business_registration_number?: string | null;
   notes?: string | null;
+  invoice_prefix_override?: boolean;
+  invoice_prefix?: string | null;
 };
 
 export type ProjectWrite = {

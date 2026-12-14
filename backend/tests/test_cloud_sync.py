@@ -70,6 +70,48 @@ def _set_caught_up(engine):
         )
 
 
+def _plant_taken_ledgers(engine, claim_end: int):
+    _set_caught_up(engine)
+    db = sessionmaker(bind=engine, autoflush=False)()
+    db.add(UserProfile(id=1, name="Workshop"))
+    for ledger_id, name in ((5, "Taken"), (6, "Also taken"), (7, "Still taken")):
+        db.add(Ledger(id=ledger_id, user_profile_id=1, name=name, type="expense"))
+    db.commit()
+    db.execute(
+        text(
+            "INSERT INTO flow_id_counter (table_name, next_id, claim_end) "
+            "VALUES ('ledgers', 5, :end)"
+        ),
+        {"end": claim_end},
+    )
+    db.commit()
+    db.close()
+
+
+def test_assigned_id_skips_a_row_already_in_the_block():
+    engine = _engine()
+    _plant_taken_ledgers(engine, 20)
+    db = sessionmaker(bind=engine, autoflush=False)()
+    db.add(Ledger(user_profile_id=1, name="Panel Edit", type="expense"))
+    db.commit()
+    saved = db.scalar(select(Ledger).where(Ledger.name == "Panel Edit"))
+    assert saved is not None and saved.id == 8
+    nxt = db.execute(text("SELECT next_id FROM flow_id_counter WHERE table_name = 'ledgers'")).scalar()
+    assert int(nxt) == 9
+    db.close()
+
+
+def test_full_id_block_still_saves_the_row():
+    engine = _engine()
+    _plant_taken_ledgers(engine, 8)
+    db = sessionmaker(bind=engine, autoflush=False)()
+    db.add(Ledger(user_profile_id=1, name="Panel Edit", type="expense"))
+    db.commit()
+    saved = db.scalar(select(Ledger).where(Ledger.name == "Panel Edit"))
+    assert saved is not None and saved.id == 8
+    db.close()
+
+
 def test_new_ledger_pushes_once():
     local, cloud = _pair()
     db = sessionmaker(bind=local, autoflush=False)()

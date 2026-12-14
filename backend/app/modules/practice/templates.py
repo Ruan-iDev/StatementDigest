@@ -19,7 +19,7 @@ from app.database import get_db
 from app.deps import get_active_profile, get_active_profile_id
 from app.models import UserProfile
 from app.modules.practice.flags import get_or_create_settings
-from app.modules.practice.models import PracticeDocument, PracticeEntry, PracticeTemplate
+from app.modules.practice.models import PracticeDocument, PracticeEntry, PracticeParty, PracticeTemplate
 from app.modules.practice.schemas import (
     AddressCard,
     BrandingOut,
@@ -87,6 +87,93 @@ def parse_number_code(code: str | None, kind: str) -> tuple[str, int, int]:
     if m:
         return m.group(1), 3, 1
     return fallback, 3, 1
+
+
+_CLIENT_PREFIX = re.compile(r"^[A-Z][A-Z0-9]{0,11}$")
+
+
+def normalize_client_invoice_prefix(raw: str | None) -> str:
+    """Letters and numbers only. Spaces are dropped. Other marks are left for the caller to reject."""
+    return re.sub(r"[^A-Z0-9]", "", (raw or "").upper())
+
+
+def client_prefix_has_rejected_marks(raw: str | None) -> bool:
+    if not raw or not str(raw).strip():
+        return False
+    return re.search(r"[^A-Za-z0-9\s]", str(raw)) is not None
+
+
+def workspace_invoice_prefix(db: Session, profile_id: int) -> str:
+    row = (
+        db.query(PracticeTemplate)
+        .filter(
+            PracticeTemplate.user_profile_id == profile_id,
+            PracticeTemplate.kind == "invoice",
+        )
+        .first()
+    )
+    if row is None:
+        return default_prefix("invoice")
+    return (row.number_prefix or default_prefix("invoice")).strip().upper() or default_prefix("invoice")
+
+
+def active_client_invoice_prefix(party: PracticeParty | None, workspace_prefix: str) -> str | None:
+    """Prefix for new invoices on this client. Blank when the override is off."""
+    if party is None or getattr(party, "kind", None) != "client":
+        return None
+    if not bool(getattr(party, "invoice_prefix_override", False)):
+        return None
+    prefix = normalize_client_invoice_prefix(getattr(party, "invoice_prefix", None))
+    if not _CLIENT_PREFIX.fullmatch(prefix or ""):
+        return None
+    if prefix == (workspace_prefix or default_prefix("invoice")).strip().upper():
+        return None
+    return prefix
+
+
+def next_client_invoice_number(db: Session, profile_id: int, prefix: str) -> str:
+    """Next PREFIX-1, PREFIX-2, … from invoices already saved. Does not touch INV-001."""
+    rows = (
+        db.query(PracticeDocument.number)
+        .filter(
+            PracticeDocument.user_profile_id == profile_id,
+            PracticeDocument.kind == "invoice",
+        )
+        .all()
+    )
+    max_n = 0
+    for (num,) in rows:
+        seq = extract_seq(num or "", prefix)
+        if seq is None and is_provisional_number(num):
+            seq = extract_provisional_seq(num or "", prefix)
+        if seq is not None:
+            max_n = max(max_n, seq)
+    return format_number(prefix, 1, max_n + 1)
+
+
+def invoice_number_for_client(db: Session, profile_id: int, party: PracticeParty | None) -> str | None:
+    if party is not None and getattr(party, "user_profile_id", None) not in (None, profile_id):
+        return None
+    prefix = active_client_invoice_prefix(party, workspace_invoice_prefix(db, profile_id))
+    if not prefix:
+        return None
+    return next_client_invoice_number(db, profile_id, prefix)
+
+
+def take_document_number(db: Session, profile_id: int, kind: str, party: PracticeParty | None) -> str:
+    if kind == "invoice":
+        custom = invoice_number_for_client(db, profile_id, party)
+        if custom:
+            return custom
+    return take_number(db, profile_id, kind)
+
+
+def peek_document_number(db: Session, profile_id: int, kind: str, party: PracticeParty | None) -> str:
+    if kind == "invoice":
+        custom = invoice_number_for_client(db, profile_id, party)
+        if custom:
+            return custom
+    return peek_number(db, profile_id, kind)
 
 
 def extract_seq(number: str, prefix: str) -> int | None:

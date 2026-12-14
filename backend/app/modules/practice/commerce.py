@@ -21,11 +21,11 @@ from app.modules.practice.refunds import assert_refund_staff, merge_refund, reso
 from app.modules.practice.templates import (
     bank_dict,
     get_or_create_template,
-    peek_number,
+    peek_document_number,
     resolve_issuer,
     resolve_logo_path,
     resolve_vat,
-    take_number,
+    take_document_number,
 )
 from app.modules.practice.models import (
     DocumentKind,
@@ -987,7 +987,7 @@ def prepare_document(
     logo_path, _src = resolve_logo_path(db, profile)
     return DocumentPrepareOut(
         kind=kind,
-        number=peek_number(db, profile.id, kind),
+        number=peek_document_number(db, profile.id, kind, party),
         currency=profile.currency or "ZAR",
         suggested_title=title,
         issued_on=issued,
@@ -1044,7 +1044,7 @@ def create_document(
     row = PracticeDocument(
         user_profile_id=profile.id,
         kind=body.kind,
-        number=take_number(db, profile.id, body.kind),
+        number=take_document_number(db, profile.id, body.kind, party),
         title=body.title.strip(),
         amount=_money(0),
         issued_on=body.issued_on or date.today(),
@@ -1504,7 +1504,7 @@ def invoice_from_quote(
     invoice = PracticeDocument(
         user_profile_id=profile_id,
         kind=DocumentKind.INVOICE.value,
-        number=take_number(db, profile_id, DocumentKind.INVOICE.value),
+        number=take_document_number(db, profile_id, DocumentKind.INVOICE.value, quote.party),
         title=quote.title,
         amount=_money(quote.amount),
         issued_on=body.issued_on or date.today(),
@@ -1581,7 +1581,7 @@ def duplicate_quote(
     copy = PracticeDocument(
         user_profile_id=profile_id,
         kind=DocumentKind.QUOTE.value,
-        number=take_number(db, profile_id, DocumentKind.QUOTE.value),
+        number=take_document_number(db, profile_id, DocumentKind.QUOTE.value, quote.party),
         title=quote.title,
         amount=_money(quote.amount),
         issued_on=date.today(),
@@ -1660,7 +1660,7 @@ def duplicate_invoice(
     copy = PracticeDocument(
         user_profile_id=profile_id,
         kind=DocumentKind.INVOICE.value,
-        number=take_number(db, profile_id, DocumentKind.INVOICE.value),
+        number=take_document_number(db, profile_id, DocumentKind.INVOICE.value, invoice.party),
         title=invoice.title,
         amount=_money(invoice.amount),
         issued_on=date.today(),

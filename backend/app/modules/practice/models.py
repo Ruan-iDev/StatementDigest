@@ -86,6 +86,9 @@ class PracticeParty(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Supplier mark shown in the Suppliers library. Clients do not use it.
     logo_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    # This client only. New invoices use the prefix. Issued invoices keep their numbers.
+    invoice_prefix_override: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    invoice_prefix: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(

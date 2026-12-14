@@ -524,6 +524,17 @@ def migrate(engine) -> None:
                 )
             if "logo_path" not in pcols:
                 conn.execute(text("ALTER TABLE practice_parties ADD COLUMN logo_path VARCHAR(500)"))
+            if "invoice_prefix_override" not in pcols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE practice_parties ADD COLUMN invoice_prefix_override "
+                        "BOOLEAN NOT NULL DEFAULT 0"
+                    )
+                )
+            if "invoice_prefix" not in pcols:
+                conn.execute(
+                    text("ALTER TABLE practice_parties ADD COLUMN invoice_prefix VARCHAR(20)")
+                )
 
         if _table_exists(conn, "practice_documents"):
             dcols = _columns(conn, "practice_documents")

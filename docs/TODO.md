@@ -1,6 +1,6 @@
 # TODO — living backlog
 
-**Last updated:** 2026-12-05 · **App version: 2.1.17** · phone site image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. Setup `desktop/dist/Flow-Setup-2.1.17.exe` rebuilt. This cut is committed on `main`.  
+**Last updated:** 2026-12-09 · **App version: 2.1.17** · phone site image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. Setup `desktop/dist/Flow-Setup-2.1.17.exe` rebuilt. This cut is committed on `main`. Ledger-id collision is an open fix below.  
 **How to use:** Move items between sections as work finishes. Add new items from product conversations. After any session, update **Status snapshot**.  
 **Release notes:** [RELEASE_NOTES.md](./RELEASE_NOTES.md)
 
@@ -31,6 +31,22 @@
 | **Cabinet Flow** (new module) | Production desk open 2026-10-02. Jobcard still coming soon — [CABINET_FLOW.md](./CABINET_FLOW.md) |
 | **Phone Work Flow** | Live at https://flow-phone-books.fly.dev/m/ image `deployment-01M90CZ9H9ETCR79BW41H7WM4W`. The plus creates clients, quotes, invoices, projects, and the same project-trail kinds as the computer. The phone remembers the business and the sign-in. The older one-device lock and usage meters below are still unbuilt |
 | **Cloud sync (dev source, 2026-11-23)** | Working file stays local SQLite. Changed rows sync in the background. Login and logout wait on a full check. Offline quote, invoice, and RFQ numbers use an `s-` tag. **Not in the v2.1.6 exe** |
+
+---
+
+## Fix to do — a new ledger must always save
+
+Opened 2026-12-09. Not done. The books on this PC were unblocked the same morning. The installed setup does not contain the lasting fix.
+
+Saving a new Work Flow ledger from a project paper trail must not fail because the next id is already in the table. The same rule applies to every other synced table. A failed save must not keep offering that same id.
+
+What happened: Icon Pools was created on 7 December with its Ledger Flow accounts. On 9 December at 06:50, startup copied those income and expense accounts into Work Flow (`_import_workflow_ledgers` in `backend/app/modules/practice/migrate.py`). That copy does not take a number from `flow_id_counter`. SQLite stored them as practice ledger ids 145–164, starting with Salary / Wages. The sync counter was still on 145, the next number after Ross Electrical (28 November). Panel Edit on the Els Street paper trail then asked for 145, the save was rejected, and the rejection put the counter back on 145. The live counter was moved to 165 so the open app could save. Panel Edit then stored as id 165.
+
+- [ ] The Work Flow copy of Ledger Flow accounts must take the next id from that table’s block, or move the counter past every id it just stored.
+- [ ] On startup, if a counter’s next id is already in the table, move it past the highest id still inside the block before anyone saves.
+- [ ] A save that hits a taken id must step past it. It must not roll back onto that same id.
+- [ ] Same check for any other insert that writes a synced table without going through the id block.
+- [ ] `cloud_sync._free_assigned_id` is only a source safety net. It is not in Flow-Setup-2.1.17. Do not treat it as this fix.
 
 ---
 

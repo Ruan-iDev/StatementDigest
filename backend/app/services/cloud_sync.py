@@ -909,6 +909,7 @@ def _ensure_cloud_schema(cloud: Engine) -> None:
     _sync_tables()
     Base.metadata.create_all(bind=cloud)
     _ensure_raw_cost_section(cloud)
+    _ensure_party_invoice_prefix(cloud)
     _CLOUD_SCHEMA = True
 
 
@@ -927,6 +928,27 @@ def _ensure_raw_cost_section(cloud: Engine) -> None:
                 "ADD COLUMN section VARCHAR(16) NOT NULL DEFAULT 'materials'"
             )
         )
+
+
+def _ensure_party_invoice_prefix(cloud: Engine) -> None:
+    """create_all does not add columns to a party table that already exists."""
+    name = "practice_parties"
+    if name not in set(inspect(cloud).get_table_names()):
+        return
+    present = {column["name"] for column in inspect(cloud).get_columns(name)}
+    statements = []
+    if "invoice_prefix_override" not in present:
+        statements.append(
+            "ALTER TABLE practice_parties ADD COLUMN invoice_prefix_override "
+            "BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+    if "invoice_prefix" not in present:
+        statements.append("ALTER TABLE practice_parties ADD COLUMN invoice_prefix VARCHAR(20)")
+    if not statements:
+        return
+    with cloud.begin() as conn:
+        for statement in statements:
+            conn.execute(text(statement))
 
 
 def _set_status(local: Engine, *, error: str | None, synced: bool) -> None:
@@ -1540,6 +1562,49 @@ def _drop_recorded(session: Session) -> None:
     session.info.pop("_flow_bind", None)
 
 
+def _free_assigned_id(conn: Connection, table, column, assigned: int) -> int | None:
+    """Return a primary key this insert can use.
+
+    A row already on the table can sit inside this PC's id block, usually
+    because it arrived from the other computer. Handing that id out again
+    makes the insert fail, and the failed save rolls the counter back, so
+    the next try hits the same id. Step past every taken id still inside
+    the block. When the block has none left, leave the id unset and let
+    SQLite choose the next one.
+    """
+    taken = conn.execute(select(column).where(column == assigned).limit(1)).first()
+    if taken is None:
+        return assigned
+    row = conn.execute(
+        text("SELECT claim_end FROM flow_id_counter WHERE table_name = :name"),
+        {"name": table.name},
+    ).first()
+    if not row:
+        return None
+    claim_end = int(row[0])
+    top = conn.execute(
+        select(column)
+        .where(column >= assigned, column < claim_end)
+        .order_by(column.desc())
+        .limit(1)
+    ).scalar()
+    free = int(top) + 1 if top is not None else assigned
+    if free >= claim_end:
+        conn.execute(
+            text(
+                "UPDATE flow_id_counter SET next_id = :end "
+                "WHERE table_name = :name AND next_id < :end"
+            ),
+            {"end": claim_end, "name": table.name},
+        )
+        return None
+    conn.execute(
+        text("UPDATE flow_id_counter SET next_id = :nxt WHERE table_name = :name"),
+        {"nxt": free + 1, "name": table.name},
+    )
+    return free
+
+
 def _assign_new_ids(session: Session, _flush_context, _instances) -> None:
     if session.info.get("sync_apply"):
         return
@@ -1572,6 +1637,8 @@ def _assign_new_ids(session: Session, _flush_context, _instances) -> None:
             continue
         try:
             assigned = _assign_id(conn, table.name, device)
+            if assigned is not None:
+                assigned = _free_assigned_id(conn, table, column, assigned)
         except Exception:
             assigned = None
         if assigned is None:

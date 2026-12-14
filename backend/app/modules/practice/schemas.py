@@ -48,6 +48,8 @@ class PartyCreate(BaseModel):
     vat_number: Optional[str] = None
     business_registration_number: Optional[str] = None
     notes: Optional[str] = None
+    invoice_prefix_override: bool = False
+    invoice_prefix: Optional[str] = None
 
 
 class PartyUpdate(BaseModel):
@@ -67,6 +69,8 @@ class PartyUpdate(BaseModel):
     business_registration_number: Optional[str] = None
     notes: Optional[str] = None
     is_archived: Optional[bool] = None
+    invoice_prefix_override: Optional[bool] = None
+    invoice_prefix: Optional[str] = None
 
 
 class PartyOut(ORMModel):
@@ -88,6 +92,8 @@ class PartyOut(ORMModel):
     business_registration_number: Optional[str] = None
     notes: Optional[str] = None
     has_logo: bool = False
+    invoice_prefix_override: bool = False
+    invoice_prefix: Optional[str] = None
     is_archived: bool
     created_at: datetime
     updated_at: datetime

@@ -15,7 +15,6 @@ import {
   Receipt,
   Settings2,
   Shield,
-  SlidersHorizontal,
   Upload,
   UserRound,
   ListTodo,
@@ -132,12 +131,6 @@ export const SETTINGS: AppModule = {
       label: "Database",
       icon: HardDrive,
       accent: "lime",
-    },
-    {
-      href: "/settings/preferences",
-      label: "Preferences",
-      icon: SlidersHorizontal,
-      accent: "amber",
     },
     {
       href: "/settings/modules",

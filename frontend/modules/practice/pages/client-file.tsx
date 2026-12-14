@@ -36,6 +36,12 @@ import {
   type PracticeProject,
 } from "@/modules/practice/lib/types";
 
+function invoicePrefixPreview(raw: string): string {
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!/^[A-Z][A-Z0-9]{0,11}$/.test(cleaned)) return "";
+  return `${cleaned}-1`;
+}
+
 function todayIso(): string {
   const d = new Date();
   const y = d.getFullYear();
@@ -82,6 +88,10 @@ export function PracticeClientFilePage() {
   const [creditError, setCreditError] = useState<string | null>(null);
   const [crediting, setCrediting] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [prefixOn, setPrefixOn] = useState(false);
+  const [prefixText, setPrefixText] = useState("");
+  const [prefixNote, setPrefixNote] = useState<string | null>(null);
+  const [prefixBusy, setPrefixBusy] = useState(false);
 
   const validId = Number.isFinite(id) && id > 0;
 
@@ -376,6 +386,37 @@ export function PracticeClientFilePage() {
     }
   }
 
+  useEffect(() => {
+    if (!client) return;
+    setPrefixOn(Boolean(client.invoice_prefix_override));
+    setPrefixText(client.invoice_prefix || "");
+  }, [client]);
+
+  async function saveInvoicePrefix(override: boolean, prefix: string) {
+    if (!client) return;
+    setPrefixBusy(true);
+    try {
+      setError(null);
+      const next = await practiceApi.parties.update(client.id, {
+        invoice_prefix_override: override,
+        invoice_prefix: prefix,
+      });
+      setClient(next);
+      const savedPrefix = (next.invoice_prefix || "").toUpperCase();
+      setPrefixNote(
+        next.invoice_prefix_override && savedPrefix
+          ? `Saved. New invoices for this client are numbered ${savedPrefix}-1, ${savedPrefix}-2, and so on. Invoices already issued stay as they are.`
+          : "Saved. New invoices for this client use the workspace invoice numbers. Invoices already issued stay as they are."
+      );
+    } catch (e: unknown) {
+      setPrefixOn(Boolean(client.invoice_prefix_override));
+      setPrefixText(client.invoice_prefix || "");
+      setError(e instanceof Error ? e.message : "Could not save the invoice prefix");
+    } finally {
+      setPrefixBusy(false);
+    }
+  }
+
   async function saveDetails(body: PartyWrite) {
     if (!client) return;
     const next = await practiceApi.parties.update(client.id, body);
@@ -454,6 +495,61 @@ export function PracticeClientFilePage() {
       </header>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
+
+      <div className="rounded-xl border-2 border-[hsl(var(--neon-amber)/0.45)] bg-card px-4 py-3">
+        <label className="flex cursor-pointer items-start gap-2 text-sm font-medium">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-[hsl(var(--neon-amber))]"
+            checked={prefixOn}
+            disabled={prefixBusy}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setPrefixOn(on);
+              setPrefixNote(null);
+              if (!on) {
+                void saveInvoicePrefix(false, prefixText);
+                return;
+              }
+              if (invoicePrefixPreview(prefixText)) void saveInvoicePrefix(true, prefixText);
+            }}
+          />
+          <span>Override default Invoice Numbers With Custom Labels (This Client Only)</span>
+        </label>
+        {prefixOn && (
+          <div className="mt-3 max-w-sm space-y-2 pl-6">
+            <div className="space-y-1.5">
+              <Label htmlFor="client-invoice-prefix">Invoice Prefix</Label>
+              <Input
+                id="client-invoice-prefix"
+                value={prefixText}
+                maxLength={20}
+                disabled={prefixBusy}
+                className="font-mono uppercase"
+                placeholder="SITE"
+                onChange={(e) => {
+                  setPrefixText(e.target.value.toUpperCase());
+                  setPrefixNote(null);
+                }}
+              />
+            </div>
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              {invoicePrefixPreview(prefixText)
+                ? `A new invoice is numbered ${invoicePrefixPreview(prefixText)}, then the next number. Invoices already issued keep their numbers.`
+                : "Use letters and numbers, for example SITE. The first new invoice is then SITE-1."}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              disabled={prefixBusy || !invoicePrefixPreview(prefixText)}
+              onClick={() => void saveInvoicePrefix(true, prefixText)}
+            >
+              Save invoice prefix
+            </Button>
+          </div>
+        )}
+        {prefixNote && <p className="mt-2 pl-6 text-xs text-muted-foreground">{prefixNote}</p>}
+      </div>
 
       <table
         className="client-file-tabs w-full border-collapse overflow-hidden rounded-xl border-2 border-border/80 bg-card/70"

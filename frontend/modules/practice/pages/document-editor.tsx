@@ -325,9 +325,14 @@ export function PracticeDocumentEditorPage() {
               : [toEditorLine()]
           );
         } else {
+          let quoted: Awaited<ReturnType<typeof practiceApi.documents.get>> | null = null;
+          if (sourceQuoteId) {
+            quoted = await practiceApi.documents.get(sourceQuoteId);
+            if (cancelled) return;
+          }
           const prep = await practiceApi.documents.prepare(kind, {
-            partyId: partyIdParam || undefined,
-            projectId: projectIdParam || undefined,
+            partyId: partyIdParam || quoted?.party_id || undefined,
+            projectId: projectIdParam || quoted?.project_id || undefined,
           });
           if (cancelled) return;
           setNumber(prep.number);
@@ -344,18 +349,16 @@ export function PracticeDocumentEditorPage() {
           setBank(prep.bank);
           setDisclaimer(prep.disclaimer);
           if (prep.default_income_ledger_id) setIncomeLedgerId(String(prep.default_income_ledger_id));
-          if (sourceQuoteId) {
-            const quote = await practiceApi.documents.get(sourceQuoteId);
-            if (cancelled) return;
-            setTitle(quote.title);
-            setNotes(await hydrateImages(blocksFromNotes(quote.notes, quote.notes_json)));
-            setPartyId(quote.party_id);
-            setProjectId(quote.project_id);
-            setProjectName(quote.project_name);
-            setClient(quote.client || prep.client);
-            if (quote.lines?.length) {
+          if (quoted) {
+            setTitle(quoted.title);
+            setNotes(await hydrateImages(blocksFromNotes(quoted.notes, quoted.notes_json)));
+            setPartyId(quoted.party_id);
+            setProjectId(quoted.project_id);
+            setProjectName(quoted.project_name);
+            setClient(quoted.client || prep.client);
+            if (quoted.lines?.length) {
               setLines(
-                quote.lines.map((l) =>
+                quoted.lines.map((l) =>
                   toEditorLine({
                     item: l.item || "",
                     description: l.description,
@@ -922,6 +925,15 @@ export function PracticeDocumentEditorPage() {
                       onSelect={(party) => {
                         setPartyId(party.id);
                         setClient(partyToCard(party));
+                        if (!savedId && kind === "invoice") {
+                          void practiceApi.documents
+                            .prepare("invoice", {
+                              partyId: party.id,
+                              projectId: projectId || undefined,
+                            })
+                            .then((prep) => setNumber(prep.number))
+                            .catch(() => undefined);
+                        }
                       }}
                     />
                     {client?.name ? (

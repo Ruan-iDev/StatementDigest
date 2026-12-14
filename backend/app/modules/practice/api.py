@@ -33,7 +33,13 @@ from app.modules.practice.raw_cost import router as raw_cost_router
 from app.modules.practice.costing import router as costing_router
 from app.modules.practice.ledgers import get_practice_ledger, router as ledgers_router
 from app.modules.practice.products import router as products_router
-from app.modules.practice.templates import router as templates_router
+from app.modules.practice.templates import (
+    _CLIENT_PREFIX,
+    client_prefix_has_rejected_marks,
+    normalize_client_invoice_prefix,
+    router as templates_router,
+    workspace_invoice_prefix,
+)
 from app.modules.practice.flags import get_or_create_settings, require_feature
 from app.modules.practice.models import (
     DocumentKind,
@@ -109,6 +115,41 @@ _DOCUMENT_LINK_TYPES = {
 _ALL_ENTRY_TYPES = {e.value for e in EntryType}
 _ALLOWED_LOGO = {".png", ".jpg", ".jpeg", ".webp"}
 _MAX_LOGO = 3 * 1024 * 1024
+
+
+def _apply_invoice_prefix(db: Session, profile_id: int, row: PracticeParty, data: dict) -> None:
+    """Keep a client prefix on the party. Issued invoices are not rewritten."""
+    if "invoice_prefix_override" not in data and "invoice_prefix" not in data:
+        return
+    if row.kind != PartyKind.CLIENT.value:
+        raise HTTPException(400, "Invoice prefixes are for clients")
+    override = (
+        bool(data["invoice_prefix_override"])
+        if "invoice_prefix_override" in data
+        else bool(row.invoice_prefix_override)
+    )
+    raw = data["invoice_prefix"] if "invoice_prefix" in data else row.invoice_prefix
+    if client_prefix_has_rejected_marks(None if raw is None else str(raw)):
+        raise HTTPException(400, "Use letters and numbers only, for example SITE.")
+    cleaned = normalize_client_invoice_prefix(None if raw is None else str(raw))
+    if override:
+        if len(cleaned) > 12:
+            raise HTTPException(400, "Use at most 12 letters and numbers.")
+        if not _CLIENT_PREFIX.fullmatch(cleaned):
+            raise HTTPException(
+                400, "Enter an invoice prefix of letters and numbers, for example SITE."
+            )
+        if cleaned == workspace_invoice_prefix(db, profile_id):
+            raise HTTPException(
+                400,
+                "That prefix is already the workspace invoice sequence. Choose a different label.",
+            )
+        data["invoice_prefix_override"] = True
+        data["invoice_prefix"] = cleaned
+        return
+    data["invoice_prefix_override"] = False
+    if "invoice_prefix" in data:
+        data["invoice_prefix"] = cleaned or None
 
 
 def _party_out(row: PracticeParty) -> PartyOut:
@@ -613,6 +654,13 @@ def create_party(
         vat_number=body.vat_number,
         notes=body.notes,
     )
+    prefix_data: dict = {}
+    if body.invoice_prefix_override or (body.invoice_prefix or "").strip():
+        prefix_data["invoice_prefix_override"] = bool(body.invoice_prefix_override)
+        prefix_data["invoice_prefix"] = body.invoice_prefix
+        _apply_invoice_prefix(db, profile_id, row, prefix_data)
+        row.invoice_prefix_override = prefix_data["invoice_prefix_override"]
+        row.invoice_prefix = prefix_data.get("invoice_prefix")
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -642,6 +690,7 @@ def update_party(
             raise HTTPException(400, "party_type must be individual or business")
     if "name" in data and data["name"] is not None:
         data["name"] = data["name"].strip()
+    _apply_invoice_prefix(db, profile_id, row, data)
     for key, value in data.items():
         setattr(row, key, value)
     row.updated_at = datetime.utcnow()
